@@ -1,0 +1,32 @@
+# 虚拟环境
+.venv/
+__pycache__/
+*.pyc
+
+# 运行时数据（不要提交到 Git）
+qq_bot/data/
+
+# 输出目录（太大，且每次运行不同）
+outputs/*.csv
+outputs/*.json
+outputs/*.md
+outputs/*.docx
+outputs/intraday/
+outputs/archive/
+
+# IDE/OS 文件
+.DS_Store
+.idea/
+.vscode/
+
+# 日志
+logs/
+*.log
+
+# Chrome/Playwright 缓存
+.playwright-cli/
+
+# 凭据/配置
+config/*.env
+.env
+*.env.local

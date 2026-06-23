@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A-Share Lab 个股页</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231688e8'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-size='30' fill='white' font-family='Arial'%3E研%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./assets/dashboard.css" />
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+    <script src="./assets/visual_dashboard_data.js"></script>
+    <script src="./assets/visual_screener_data.js"></script>
+  </head>
+  <body class="stock-page-shell dark">
+    <main class="stock-page">
+      <header class="stock-terminal-head">
+        <div class="stock-search">
+          <span>⌕</span>
+          <input id="stockSearchInput" placeholder="输入代码 / 名称 / 概念" autocomplete="off" />
+          <div class="stock-search-results" id="stockSearchResults" hidden></div>
+        </div>
+        <div class="stock-terminal-actions">
+          <a class="ghost-btn" href="./a_share_dashboard.html">工作台</a>
+          <button class="ghost-btn" id="stockThemeToggle" type="button">切换主题</button>
+        </div>
+      </header>
+
+      <section class="stock-terminal-layout">
+        <article class="stock-terminal-main">
+          <div class="stock-titlebar">
+            <div>
+              <p id="stockBreadcrumb">A-Share Lab / 个股</p>
+              <h1 id="stockTitle">读取中...</h1>
+              <div class="stock-tags" id="stockTags"></div>
+            </div>
+            <div class="stock-title-actions">
+              <button class="primary-btn" id="stockAddWatch" type="button">+自选</button>
+              <button class="ghost-btn" id="stockBack" type="button">返回</button>
+            </div>
+          </div>
+
+          <div class="stock-periodbar" id="stockPeriodbar">
+            <button class="active" data-period="daily" type="button">日K</button>
+            <button data-period="weekly" type="button">周K</button>
+            <button data-period="60m" type="button">60分</button>
+            <button data-period="30m" type="button">30分</button>
+            <button data-period="15m" type="button">15分</button>
+            <button data-period="5m" type="button">5分</button>
+            <span id="stockKlineStatus">读取本地缓存</span>
+          </div>
+
+          <div class="stock-toolrow">
+            <span id="stockMaLine">MA5 --  MA20 --  MA60 --</span>
+            <span id="stockDataHint">本页面仅作研究展示，不构成投资建议。</span>
+          </div>
+
+          <div class="stock-terminal-chart" id="stockMainChart"></div>
+        </article>
+
+        <aside class="stock-terminal-side">
+          <section class="stock-quote-card">
+            <div>
+              <h2 id="sideStockName">--</h2>
+              <p id="sideStockCode">--</p>
+            </div>
+            <strong id="sidePrice">--</strong>
+            <span id="sidePct">--</span>
+            <button class="watch-add" id="sideWatchBtn" type="button">+自选</button>
+          </section>
+
+          <section class="stock-side-tabs">
+            <div class="side-tab-head">
+              <button class="active" data-side-tab="orderbook" type="button">盘口</button>
+              <button data-side-tab="profile" type="button">资料</button>
+              <button data-side-tab="signals" type="button">信号</button>
+            </div>
+            <div class="side-tab-body active" id="sideTabOrderbook">
+              <div class="orderbook" id="stockOrderbook"></div>
+              <div class="quote-facts" id="stockQuoteFacts"></div>
+            </div>
+            <div class="side-tab-body" id="sideTabProfile">
+              <div class="profile-list" id="stockProfileList"></div>
+            </div>
+            <div class="side-tab-body" id="sideTabSignals">
+              <div class="signal-list" id="stockSignalList"></div>
+            </div>
+          </section>
+        </aside>
+      </section>
+
+      <section class="stock-bottom-grid">
+        <article class="panel">
+          <div class="panel-head">
+            <h2>量化因子与风控</h2>
+            <span id="stockRiskLabel">--</span>
+          </div>
+          <div class="stock-insight-grid stock-page-insights" id="stockInsightGrid"></div>
+        </article>
+        <article class="panel">
+          <div class="panel-head">
+            <h2>投研证据链</h2>
+            <span id="stockEvidenceDate">--</span>
+          </div>
+          <div class="evidence-grid" id="stockEvidence"></div>
+        </article>
+      </section>
+
+      <section class="panel stock-wide-panel">
+        <div class="panel-head">
+          <h2>证据链时间轴</h2>
+          <span>市场 / 价格 / 因子 / 数据质量</span>
+        </div>
+        <div class="evidence-timeline" id="stockTimeline"></div>
+      </section>
+    </main>
+
+    <script src="./assets/stock-page.js"></script>
+  </body>
+</html>

@@ -1,0 +1,21 @@
+market:
+  min_coverage_ratio: 0.85
+  stale_days_limit: 3
+  risk_off_allowed_action: observe_only
+
+price_validation:
+  high_price_notice: 200
+  suspicious_close_review: 500
+  daily_return_review_threshold: 0.30
+  extreme_daily_return_block_threshold: 10.0
+
+scoring:
+  professional_weight: 0.40
+  akq_weight: 0.25
+  technical_weight: 0.15
+  sector_weight: 0.20
+  max_score: 100
+
+outputs:
+  agent_stock_pool_top_n: 5137
+  report_generation_default: false

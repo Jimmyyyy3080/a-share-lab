@@ -1,0 +1,101 @@
+MaVolumeStrategy:
+  strategy_name: MaVolumeStrategy
+  chinese_name: 均线放量突破
+  meaning: 通过短期均线上穿中期均线并伴随成交量放大，寻找趋势开始转强的个股。
+  measured_indicators:
+    - 5日收盘均线
+    - 20日收盘均线
+    - 20日成交量均值
+    - 当日成交量
+  signal_interpretation: 命中该策略通常表示价格动能开始改善，并且有成交量确认，属于偏右侧的趋势启动信号。
+  suitable_market_environment: 适合震荡转强、结构性行情和增量资金开始回流的市场。
+  false_signal_risk: 缩量市场或题材退潮期容易出现假金叉，放量也可能来自短期出货。
+  risk_note: 需要结合趋势位置、涨幅、成交额和市场情绪人工复核。
+
+TurtleTradeStrategy:
+  strategy_name: TurtleTradeStrategy
+  chinese_name: 海龟突破
+  meaning: 寻找突破近20日高点、成交活跃且当日真实上涨的趋势突破个股。
+  measured_indicators:
+    - 前20日最高价
+    - 当日收盘价
+    - 当日开盘价
+    - 昨日收盘价
+    - 成交额
+  signal_interpretation: 命中该策略通常表示股价正在突破近期平台，上行动能较强。
+  suitable_market_environment: 适合趋势行情、主线题材扩散期和强势股接力阶段。
+  false_signal_risk: 高位突破可能是假突破，容易遇到冲高回落或隔日低开。
+  risk_note: 需要重点核实位置、涨幅、换手和是否接近短期情绪高点。
+
+HighTightFlagStrategy:
+  strategy_name: HighTightFlagStrategy
+  chinese_name: 高位窄幅旗形
+  meaning: 寻找前期强势上涨后，在高位窄幅整理且缩量的个股。
+  measured_indicators:
+    - 近40日高低点区间
+    - 近10日高低点区间
+    - 近20日成交量均值
+    - 当日成交量
+  signal_interpretation: 命中该策略说明个股强势后回撤有限，筹码可能相对稳定，等待下一次方向选择。
+  suitable_market_environment: 适合强主线持续、龙头或趋势股高位整理阶段。
+  false_signal_risk: 高位缩量可能是流动性衰减，不一定代表蓄势。
+  risk_note: 需要核实是否已过度上涨、是否有公告风险和是否处在题材退潮期。
+
+LimitUpShakeoutStrategy:
+  strategy_name: LimitUpShakeoutStrategy
+  chinese_name: 涨停洗盘
+  meaning: 寻找昨日涨停后今日放量收阴但关键支撑未破的个股。
+  measured_indicators:
+    - 昨日涨幅
+    - 今日开盘价
+    - 今日收盘价
+    - 今日最低价
+    - 昨日收盘价
+    - 今日成交量与昨日成交量
+  signal_interpretation: 命中该策略可能表示强势股涨停后出现分歧换手，但支撑仍在。
+  suitable_market_environment: 适合短线情绪较强、涨停接力仍有赚钱效应的阶段。
+  false_signal_risk: 放量收阴也可能是真出货，支撑次日失守时风险较大。
+  risk_note: 需要人工核实盘口承接、题材热度和次日竞价表现。
+
+UptrendLimitDownStrategy:
+  strategy_name: UptrendLimitDownStrategy
+  chinese_name: 上升趋势跌停反包观察
+  meaning: 寻找处于均线多头趋势中突然放量大跌的个股，作为错杀或风险释放观察。
+  measured_indicators:
+    - 20日均线
+    - 60日均线
+    - 当日跌幅
+    - 20日成交量均值
+    - 当日成交量
+  signal_interpretation: 命中该策略说明个股原本处于趋势中，但当日出现极端下跌，需要判断是错杀还是趋势破坏。
+  suitable_market_environment: 适合市场快速杀跌后的修复观察，不适合弱势单边下跌环境。
+  false_signal_risk: 跌停可能来自基本面利空或资金踩踏，不应直接视为机会。
+  risk_note: 必须核实公告、财报、监管、行业利空和是否存在连续跌停风险。
+
+RpsBreakoutStrategy:
+  strategy_name: RpsBreakoutStrategy
+  chinese_name: RPS相对强度突破
+  meaning: 通过横向比较120日涨幅强度，寻找相对强势且接近阶段高点的个股。
+  measured_indicators:
+    - 120日涨跌幅
+    - 横截面百分位排名
+    - 120日滚动最高价
+    - 最新收盘价
+  signal_interpretation: 命中该策略表示个股中期相对强度靠前，可能处于机构或趋势资金关注范围。
+  suitable_market_environment: 适合中期趋势行情、成长风格占优或主线持续阶段。
+  false_signal_risk: RPS强势股可能已经拥挤，若市场风格切换容易回撤。
+  risk_note: 需要结合估值、行业景气度、成交额和回撤控制人工复核。
+
+PrivatePlacementStrategy:
+  strategy_name: PrivatePlacementStrategy
+  chinese_name: 定增公告监控
+  meaning: 监控近期定向增发公告，寻找可能存在资本运作或项目扩张线索的个股。
+  measured_indicators:
+    - 定增公告
+    - 发行方式
+    - 发行日期
+    - 近期公告时间窗口
+  signal_interpretation: 命中该策略说明公司近期存在定增相关事项，可能影响市场预期。
+  suitable_market_environment: 适合事件驱动研究、公告复盘和产业资本动向跟踪。
+  false_signal_risk: 定增不等于利好，价格、对象、用途和摊薄影响差异很大。
+  risk_note: 必须人工阅读公告原文，核实定增对象、价格、用途、审核进度和潜在摊薄。

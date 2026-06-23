@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A-Share Lab 可视化研究工作台</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231688e8'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-size='30' fill='white' font-family='Arial'%3E研%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./assets/dashboard.css" />
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+    <script src="./assets/visual_dashboard_data.js"></script>
+    <script src="./assets/visual_screener_data.js"></script>
+  </head>
+  <body>
+    <aside class="sidebar" id="sidebar">
+      <button class="sidebar-toggle" id="sidebarToggle" type="button" title="收起侧边栏">
+        <span class="icon">▣</span><span>收起侧边栏</span>
+      </button>
+      <div class="brand">
+        <div class="brand-mark">研</div>
+        <div>
+          <strong>A-Share Lab</strong>
+          <small>本地投研工作台</small>
+        </div>
+      </div>
+      <nav class="nav" id="nav"></nav>
+      <div class="sidebar-footer">
+        <span>数据只读</span>
+        <strong id="sideDate">--</strong>
+      </div>
+    </aside>
+
+    <main class="app">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">总览</h1>
+          <p id="pageSubtitle">本工作台仅用于市场研究、可视化和模拟跟踪，不构成投资建议。</p>
+        </div>
+        <div class="top-actions">
+          <button class="ghost-btn" id="themeToggle" type="button">切换主题</button>
+          <button class="primary-btn" id="refreshData" type="button">重新读取数据</button>
+        </div>
+      </header>
+
+      <section class="status-strip">
+        <div>
+          <span>最新有效交易日</span>
+          <strong id="latestDate">--</strong>
+        </div>
+        <div>
+          <span>市场状态</span>
+          <strong id="marketRegime">--</strong>
+        </div>
+        <div>
+          <span>覆盖股票</span>
+          <strong id="stockCount">--</strong>
+        </div>
+        <div>
+          <span>生成时间</span>
+          <strong id="generatedAt">--</strong>
+        </div>
+      </section>
+
+      <section class="view active" id="view-overview">
+        <div class="grid overview-grid">
+          <article class="metric-panel hero-panel">
+            <span class="panel-kicker">Market Regime</span>
+            <h2 id="overviewRegime">--</h2>
+            <p id="overviewReason">--</p>
+            <div class="mini-facts">
+              <span id="overviewAdvance">上涨 --</span>
+              <span id="overviewMa20">MA20 --</span>
+              <span id="overviewAmount">成交额 --</span>
+            </div>
+          </article>
+          <article class="metric-panel">
+            <span class="panel-kicker">情绪温度</span>
+            <div class="big-number" id="temperature">--</div>
+            <div class="gauge" id="chartGauge"></div>
+          </article>
+          <article class="metric-panel">
+            <span class="panel-kicker">观察池</span>
+            <div class="big-number" id="watchlistCount">--</div>
+            <p>综合严选 Top10，risk_off 时自动空仓观察。</p>
+          </article>
+          <article class="metric-panel">
+            <span class="panel-kicker">新闻</span>
+            <div class="big-number" id="newsCount">--</div>
+            <p>按政策、行业、公告、海外、风险分类展示。</p>
+          </article>
+        </div>
+
+        <section class="panel overview-search-panel">
+          <div class="panel-head">
+            <h2>全市场搜索</h2>
+            <span id="overviewSearchCount">输入代码、名称、概念或行业</span>
+          </div>
+          <div class="overview-searchbar">
+            <input id="overviewSearch" placeholder="搜索股票 / CPO / 人形机器人 / 半导体设备 / 锂电池" />
+            <button class="ghost-btn" id="overviewSearchClear" type="button">清空</button>
+          </div>
+          <div class="table-wrap overview-search-results">
+            <table id="overviewSearchTable"></table>
+          </div>
+        </section>
+
+        <div class="grid two-col">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>综合严选观察池 Top 10</h2>
+              <button class="ghost-btn" data-nav-target="watchlist" type="button">查看自选</button>
+            </div>
+            <div class="table-wrap">
+              <table id="overviewWatchlistTable"></table>
+            </div>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>行业强度 Top 12</h2>
+              <button class="ghost-btn" data-nav-target="sector" type="button">查看行业</button>
+            </div>
+            <div class="chart tall" id="chartSectorTop"></div>
+          </section>
+        </div>
+
+        <div class="grid two-col">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>涨跌分布</h2>
+            </div>
+            <div class="chart" id="chartDistribution"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-head">
+              <h2>重大消息摘要</h2>
+              <button class="ghost-btn" data-nav-target="llm" type="button">进入 LLM</button>
+            </div>
+            <div class="news-list" id="overviewNews"></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="view-market">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>情绪温度</span><strong id="mTemp">--</strong></article>
+          <article class="metric-panel"><span>成交额</span><strong id="mAmount">--</strong></article>
+          <article class="metric-panel"><span>上涨/下跌</span><strong id="mUpDown">--</strong></article>
+          <article class="metric-panel"><span>MA20 上方</span><strong id="mMa20">--</strong></article>
+        </div>
+        <div class="toolbar">
+          <label>窗口
+            <select id="marketWindow">
+              <option value="30">近 30 日</option>
+              <option value="60" selected>近 60 日</option>
+              <option value="80">近 80 日</option>
+            </select>
+          </label>
+          <button class="primary-btn" id="renderMarketWindow" type="button">加载大盘数据统计</button>
+        </div>
+        <div class="grid two-col">
+          <section class="panel"><h2>大盘成交额趋势</h2><div class="chart" id="chartMarketAmount"></div></section>
+          <section class="panel"><h2>市场宽度趋势</h2><div class="chart" id="chartMarketBreadth"></div></section>
+        </div>
+        <div class="grid two-col">
+          <section class="panel"><h2>涨跌家数趋势</h2><div class="chart" id="chartUpDown"></div></section>
+          <section class="panel"><h2>等权指数与 MA20</h2><div class="chart" id="chartMarketIndex"></div></section>
+        </div>
+      </section>
+
+      <section class="view" id="view-sector">
+        <div class="toolbar">
+          <label>分类
+            <select id="sectorMode">
+              <option value="theme">证券主题板块</option>
+              <option value="industry">证监会行业</option>
+            </select>
+          </label>
+          <label>排序
+            <select id="sectorSort">
+              <option value="sector_strength_score">行业强度</option>
+              <option value="amount_yi">成交额</option>
+              <option value="avg_pct_20d">20日涨幅</option>
+              <option value="watchlist_count">观察池命中</option>
+            </select>
+          </label>
+          <input id="sectorSearch" placeholder="搜索行业/主题" />
+          <button class="primary-btn" id="exportSectorCsv" type="button">导出CSV</button>
+        </div>
+        <div class="grid two-col">
+          <section class="panel"><h2 id="sectorRankTitle">证券主题热力排行</h2><div class="chart tall" id="chartSectorRank"></div></section>
+          <section class="panel">
+            <h2 id="sectorStockTitle">主题内强势股</h2>
+            <div class="sector-stock-list" id="sectorStockList"></div>
+          </section>
+        </div>
+        <section class="panel">
+          <h2 id="sectorTableTitle">主题明细</h2>
+          <div class="table-wrap"><table id="sectorTable"></table></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-screener">
+        <div class="condition-board">
+          <section class="condition-column">
+            <h2>基础与板块</h2>
+            <button data-condition="professional:A">professional A</button>
+            <button data-condition="akq:AKQ-A">AKQ-A</button>
+            <button data-condition="amount:high">成交额活跃</button>
+            <button data-condition="rps60:80">RPS60≥80</button>
+          </section>
+          <section class="condition-column">
+            <h2>技术与资金</h2>
+            <button data-condition="ma:bull">均线多头</button>
+            <button data-condition="risk:none">无风险标记</button>
+            <button data-condition="momentum:20">20日强势</button>
+            <button data-condition="pullback">强势回踩</button>
+          </section>
+          <section class="condition-column">
+            <h2>信号与形态</h2>
+            <button data-condition="trend">Trend Momentum</button>
+            <button data-condition="cross">AKQ/Pro 共振</button>
+            <button data-condition="watchlist">观察池命中</button>
+            <button data-condition="sequoia">Sequoia 命中</button>
+          </section>
+          <section class="condition-column custom-condition">
+            <h2>自定义条件</h2>
+            <select id="customField">
+              <option value="akquant_factor_score">AKQ分数</option>
+              <option value="professional_score">Pro分数</option>
+              <option value="rps60">RPS60</option>
+              <option value="momentum_20d">20日涨幅</option>
+            </select>
+            <select id="customOperator">
+              <option value=">=">>=</option>
+              <option value="<="><=</option>
+            </select>
+            <input id="customValue" placeholder="值" type="number" />
+            <button class="primary-btn" id="addCustomCondition" type="button">添加</button>
+          </section>
+        </div>
+        <div class="selected-bar">
+          <strong>已选条件</strong>
+          <div id="selectedConditions"></div>
+          <select id="conditionMode">
+            <option value="all">全部满足</option>
+            <option value="any">任一满足</option>
+          </select>
+          <input id="screenerSearch" placeholder="代码/名称/行业/概念" />
+          <select id="screenerSort">
+            <option value="visual_screener_score">综合分</option>
+            <option value="professional_score">Pro分</option>
+            <option value="akquant_factor_score">AKQ分</option>
+            <option value="rps60">RPS60</option>
+            <option value="amount">成交额</option>
+            <option value="pct_20d">20日涨幅</option>
+            <option value="distance_ma20_pct">距离MA20</option>
+          </select>
+          <label class="inline-toggle"><input id="hideAbnormalScreener" type="checkbox" checked /> 隐藏未修复异常</label>
+          <input id="strategyName" placeholder="策略名称" />
+          <button class="ghost-btn" id="saveStrategy" type="button">保存策略</button>
+          <button class="ghost-btn" id="loadStrategies" type="button">我的策略</button>
+          <button class="ghost-btn" id="toggleScreenerColumns" type="button">列设置</button>
+          <button class="primary-btn" id="applyScreener" type="button">筛选</button>
+          <span id="screenerCount">共 0 条</span>
+        </div>
+        <section class="column-drawer" id="screenerColumnDrawer" hidden>
+          <div class="panel-head">
+            <h2>结果列设置</h2>
+            <button class="ghost-btn" id="resetScreenerColumns" type="button">恢复默认</button>
+          </div>
+          <div class="column-options" id="screenerColumnOptions"></div>
+        </section>
+        <section class="strategy-drawer" id="strategyDrawer" hidden>
+          <div class="panel-head">
+            <h2>我的筛选策略</h2>
+            <button class="ghost-btn" id="closeStrategies" type="button">关闭</button>
+          </div>
+          <div id="strategyList"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>量化因子选股结果</h2>
+            <div class="table-actions">
+              <select id="screenerPageSize">
+                <option value="60">每页 60</option>
+                <option value="100" selected>每页 100</option>
+                <option value="160">每页 160</option>
+              </select>
+              <button class="ghost-btn" id="prevScreenerPage" type="button">上一页</button>
+              <span id="screenerPageInfo">1 / 1</span>
+              <button class="ghost-btn" id="nextScreenerPage" type="button">下一页</button>
+              <button class="ghost-btn" id="exportScreenerCsv" type="button">导出CSV</button>
+            </div>
+          </div>
+          <div class="screener-summary" id="screenerSummary"></div>
+          <div class="table-wrap"><table id="screenerTable"></table></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>技术指标说明</h2>
+            <span>这些指标到底在筛什么、为什么有用、什么时候会误判</span>
+          </div>
+          <div class="factor-guide" id="factorGuide"></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-quote">
+        <div class="toolbar">
+          <input id="quoteSearch" placeholder="搜索代码/名称/行业" />
+          <select id="quoteSort">
+            <option value="amount">成交额</option>
+            <option value="pct_1d">涨跌幅</option>
+            <option value="pct_20d">20日涨幅</option>
+            <option value="pct_60d">60日涨幅</option>
+          </select>
+          <select id="quotePageSize">
+            <option value="60">每页 60</option>
+            <option value="100" selected>每页 100</option>
+            <option value="160">每页 160</option>
+          </select>
+          <button class="ghost-btn" id="prevQuotePage" type="button">上一页</button>
+          <span id="quotePageInfo">1 / 1</span>
+          <button class="ghost-btn" id="nextQuotePage" type="button">下一页</button>
+          <span id="quoteCount">共 0 条</span>
+          <button class="primary-btn" id="exportQuoteCsv" type="button">导出CSV</button>
+        </div>
+        <div class="grid two-col quote-layout">
+          <section class="panel">
+            <h2>全市场行情表</h2>
+            <div class="table-wrap"><table id="quoteTable"></table></div>
+          </section>
+          <section class="panel sticky-detail">
+            <div class="panel-head">
+              <h2 id="stockDetailTitle">个股详情</h2>
+              <span id="stockDetailMeta">点击左侧股票</span>
+            </div>
+            <div class="stock-detail-summary" id="stockDetailSummary"></div>
+            <div class="stock-detail-actions" id="stockDetailActions"></div>
+            <div class="stock-signal-strip" id="stockSignalStrip"></div>
+            <div class="chart tall interactive-chart" id="chartKline" title="点击放大K线"></div>
+            <div class="stock-insight-grid" id="stockInsightGrid"></div>
+            <div class="chart compact" id="chartRelativeStrength"></div>
+            <div class="evidence-grid" id="stockEvidence"></div>
+            <div class="evidence-timeline" id="stockTimeline"></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="view" id="view-watchlist">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>系统观察池与模拟跟踪</h2>
+            <button class="primary-btn" id="exportWatchlistCsv" type="button">导出CSV</button>
+          </div>
+          <div class="watch-card-grid" id="watchCards"></div>
+        </section>
+        <section class="panel">
+          <h2>Paper Trading 记录</h2>
+          <div class="table-wrap"><table id="paperTable"></table></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-backtest">
+        <div class="toolbar">
+          <select id="backtestCurveSelect"></select>
+          <button class="primary-btn" id="exportBacktestCsv" type="button">导出CSV</button>
+        </div>
+        <div class="grid two-col">
+          <section class="panel"><h2>资金曲线</h2><div class="chart" id="chartBacktestNav"></div></section>
+          <section class="panel"><h2>回撤曲线</h2><div class="chart" id="chartBacktestDrawdown"></div></section>
+        </div>
+        <section class="panel">
+          <h2>策略绩效摘要</h2>
+          <div class="table-wrap"><table id="backtestMetrics"></table></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-llm">
+        <section class="panel llm-panel">
+          <div class="tabs" id="llmTabs">
+            <button class="active" data-llm-tab="themes">主题热点</button>
+            <button data-llm-tab="pool">选股池</button>
+            <button data-llm-tab="matrix">个股评估矩阵</button>
+            <button data-llm-tab="report">产业链研报分析</button>
+          </div>
+          <div class="llm-layout">
+            <aside class="theme-list" id="themeList"></aside>
+            <article class="analysis-doc" id="llmContent"></article>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-chanlun">
+        <div class="toolbar">
+          <input id="chanSearch" placeholder="搜索代码/名称/行业" />
+          <select id="chanFilter">
+            <option value="all">全部结构</option>
+            <option value="second">标准二买</option>
+            <option value="third">标准三买</option>
+            <option value="breakout">突破中枢</option>
+            <option value="divergence">背驰风险</option>
+            <option value="standard">标准级结构</option>
+          </select>
+          <select id="chanSort">
+            <option value="total_score_100">综合评分</option>
+            <option value="chan_structure_score_20">缠论结构分</option>
+            <option value="rps60">RPS60</option>
+            <option value="range_20d_pct">20日区间</option>
+          </select>
+          <button class="primary-btn" id="exportChanCsv" type="button">导出CSV</button>
+        </div>
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>候选数量</span><strong id="chanCount">--</strong></article>
+          <article class="metric-panel"><span>二买/三买</span><strong id="chanBuyCount">--</strong></article>
+          <article class="metric-panel"><span>标准/多周期</span><strong id="chanStandardCount">--</strong></article>
+          <article class="metric-panel"><span>背驰风险</span><strong id="chanDivergenceCount">--</strong></article>
+        </div>
+        <div class="grid two-col chan-layout">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>缠论候选结构</h2>
+              <span>包含处理、分型、笔、线段、中枢递归。</span>
+            </div>
+            <div class="chan-card-list" id="chanCards"></div>
+          </section>
+          <section class="panel sticky-detail">
+            <div class="panel-head">
+              <h2 id="chanDetailTitle">结构详情</h2>
+              <span id="chanDetailMeta">选择左侧候选</span>
+            </div>
+            <div class="chan-score-grid" id="chanScoreGrid"></div>
+            <div class="chart chan-chart" id="chartChanStructure"></div>
+            <div class="chan-logic" id="chanLogic"></div>
+          </section>
+        </div>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>缠论信号回测</h2>
+            <span id="chanBacktestMeta">二买、三买、突破中枢、背驰风险</span>
+          </div>
+          <div class="chan-backtest-grid" id="chanBacktestCards"></div>
+          <div class="table-wrap"><table id="chanBacktestTable"></table></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>缠论结构明细</h2>
+            <span id="chanTableCount">--</span>
+          </div>
+          <div class="table-wrap"><table id="chanTable"></table></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-quality">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>质量分</span><strong id="qualityScore">--</strong></article>
+          <article class="metric-panel"><span>异常/修复</span><strong id="qualityAbnormal">--</strong></article>
+          <article class="metric-panel"><span>风险标记</span><strong id="qualityRisk">--</strong></article>
+          <article class="metric-panel"><span>K线覆盖</span><strong id="qualityKline">--</strong></article>
+        </div>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>每日数据检查</h2>
+            <span>自动构建时生成，只读复核。</span>
+          </div>
+          <div class="quality-checks" id="qualityChecks"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h2>需人工复核的数据</h2>
+            <button class="ghost-btn" id="exportQualityCsv" type="button">导出CSV</button>
+          </div>
+          <div class="table-wrap"><table id="qualityTable"></table></div>
+        </section>
+      </section>
+
+      <section class="view" id="view-agent">
+        <section class="agent-shell">
+          <div class="agent-thread">
+            <div class="agent-prompt">帮我从今天的观察池里找出风险最小的股票，并说明证据。</div>
+            <article class="agent-answer" id="agentAnswer"></article>
+            <div class="agent-settings">
+              <span>当前设置</span>
+              <button>本地数据</button>
+              <button>多工具流</button>
+              <button>证据链</button>
+              <button>风险闸门</button>
+              <button id="exportAgentReport" type="button" disabled>导出报告</button>
+            </div>
+            <div class="agent-input-row">
+              <input id="agentInput" placeholder="向 A股AI智能体提问，例如：为什么今天 risk_off？" />
+              <button class="primary-btn" id="askAgent" type="button">提问</button>
+            </div>
+          </div>
+          <aside class="agent-side">
+            <h2>快捷问题</h2>
+            <div id="agentQuickQuestions"></div>
+            <h2>证据矩阵</h2>
+            <div id="agentMatrix"></div>
+          </aside>
+        </section>
+      </section>
+
+      <footer class="risk-footer">
+        本页面仅用于研究分析和模拟跟踪，不构成投资建议，不做自动交易，不做实盘下单。
+      </footer>
+    </main>
+
+    <section class="stock-modal" id="stockModal" hidden>
+      <div class="stock-modal-backdrop" data-close-stock-modal></div>
+      <article class="stock-modal-panel">
+        <header class="stock-modal-head">
+          <div>
+            <h2 id="modalStockTitle">个股K线</h2>
+            <p id="modalStockMeta">--</p>
+          </div>
+          <div class="modal-actions">
+            <button class="ghost-btn" id="modalAddWatch" type="button">+自选</button>
+            <button class="ghost-btn" id="modalOpenStockPage" type="button">个股页</button>
+            <button class="ghost-btn" data-close-stock-modal type="button">关闭</button>
+          </div>
+        </header>
+        <div class="modal-kline-toolbar">
+          <button class="active" data-kline-period="daily" type="button">日线</button>
+          <button data-kline-period="weekly" type="button">周线</button>
+          <button data-kline-period="60m" type="button">60分钟</button>
+          <button data-kline-period="30m" type="button">30分钟</button>
+          <button data-kline-period="15m" type="button">15分钟</button>
+          <button data-kline-period="5m" type="button">5分钟</button>
+          <span id="modalKlineStatus">读取本地缓存</span>
+        </div>
+        <div class="chart modal-kline-chart" id="chartModalKline"></div>
+      </article>
+    </section>
+
+    <script src="./assets/dashboard.js"></script>
+  </body>
+</html>
