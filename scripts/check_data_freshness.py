@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -19,12 +20,18 @@ from typing import Any
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from qq_bot.daily_coverage import build_daily_coverage_summary
+
 DB_PATH = PROJECT_ROOT / "Sequoia-X" / "data" / "sequoia_v2.db"
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
 DATABASE_INSPECTION_MD = OUTPUT_DIR / "database_inspection.md"
 DATA_FRESHNESS_JSON = OUTPUT_DIR / "data_freshness.json"
 DATA_FRESHNESS_MD = OUTPUT_DIR / "data_freshness.md"
 FULL_MARKET_CACHE = OUTPUT_DIR / "full_market_recent_price_cache.csv"
+MARKET_SYNC_STATUS = OUTPUT_DIR / "market_sync_status.json"
 
 # 数据库覆盖率阈值：最新日期如果只有少量股票，不视为数据库全市场有效交易日。
 MIN_COVERAGE_RATIO = 0.80
@@ -213,7 +220,11 @@ def choose_cache_effective_latest_date(coverage: list[dict[str, Any]], total_sto
     }
 
 
-def read_full_market_cache_coverage(cache_path: Path) -> dict[str, Any]:
+def read_full_market_cache_coverage(
+    cache_path: Path,
+    *,
+    sync_status: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """读取独立全市场缓存覆盖情况。"""
     empty_trade_day_stats = {
         "median_trade_days": 0,
@@ -270,14 +281,32 @@ def read_full_market_cache_coverage(cache_path: Path) -> dict[str, Any]:
             "stocks_with_120_days_count": int((per_stock_trade_days >= 120).sum()) if not per_stock_trade_days.empty else 0,
             "stocks_with_200_days_count": int((per_stock_trade_days >= 200).sum()) if not per_stock_trade_days.empty else 0,
         }
-        effective = choose_cache_effective_latest_date(coverage, stock_count)
-        latest_date = parse_date(effective.get("date", ""))
+        resolved_sync = sync_status
+        if resolved_sync is None:
+            try:
+                loaded = json.loads(MARKET_SYNC_STATUS.read_text(encoding="utf-8"))
+                resolved_sync = loaded if isinstance(loaded, dict) else {}
+            except (OSError, json.JSONDecodeError):
+                resolved_sync = {}
+        summary = build_daily_coverage_summary(
+            {
+                "status": "ok",
+                "stock_count": stock_count,
+                "coverage": coverage,
+            },
+            sync_status=resolved_sync,
+            min_coverage_ratio=CACHE_MIN_COVERAGE_RATIO,
+            min_coverage_count=CACHE_MIN_ABSOLUTE_STOCK_COUNT,
+        )
+        latest_date = parse_date(str(summary.get("trusted_effective_date") or ""))
         stale_days = (date.today() - latest_date).days if latest_date else None
         # 小样本测试缓存不能被误判为全市场新鲜；至少要覆盖 MIN_ABSOLUTE_STOCK_COUNT 只股票。
         is_fresh = (
             stale_days is not None
             and stale_days <= STALE_DAY_LIMIT
-            and effective.get("stock_count", 0) >= effective.get("coverage_threshold", CACHE_MIN_ABSOLUTE_STOCK_COUNT)
+            and int(summary.get("trusted_effective_count") or 0) >= int(
+                summary.get("coverage_threshold") or CACHE_MIN_ABSOLUTE_STOCK_COUNT
+            )
         )
         latest_calendar = coverage[0] if coverage else {"date": "", "stock_count": 0}
         return {
@@ -287,11 +316,18 @@ def read_full_market_cache_coverage(cache_path: Path) -> dict[str, Any]:
             "stock_count": stock_count,
             "latest_calendar_date": latest_calendar["date"],
             "latest_calendar_date_stock_count": latest_calendar["stock_count"],
-            "latest_trade_date": effective.get("date", ""),
-            "latest_trade_date_stock_count": effective.get("stock_count", 0),
-            "coverage_ratio": effective.get("coverage_ratio", 0.0),
-            "coverage_threshold": effective.get("coverage_threshold", 0),
-            "max_daily_stock_coverage": effective.get("max_coverage", 0),
+            "latest_trade_date": summary.get("trusted_effective_date", ""),
+            "latest_trade_date_stock_count": summary.get("trusted_effective_count", 0),
+            "coverage_ratio": summary.get("trusted_effective_ratio", 0.0),
+            "coverage_threshold": summary.get("coverage_threshold", 0),
+            "max_daily_stock_coverage": max((item["stock_count"] for item in coverage), default=0),
+            "latest_cache_date": summary.get("latest_cache_date", ""),
+            "latest_cache_stock_count": summary.get("latest_cache_stock_count", 0),
+            "latest_cache_is_partial": bool(summary.get("latest_cache_is_partial")),
+            "explained_missing_count": summary.get("explained_missing_count", 0),
+            "unexplained_missing_count": summary.get("unexplained_missing_count", 0),
+            "recommended_action": summary.get("recommended_action", "none"),
+            "coverage_summary": summary.get("user_summary", ""),
             "recent_10_date_coverage": coverage[:10],
             "is_fresh": is_fresh,
             "stale_days": stale_days,
@@ -326,12 +362,36 @@ def parse_date(value: str) -> date | None:
         return None
 
 
+def choose_price_mode(*, database_is_fresh: bool, cache_is_fresh: bool) -> dict[str, Any]:
+    """Choose a report price source; stale legacy SQLite is never a fallback."""
+
+    if database_is_fresh:
+        return {
+            "price_data_mode": "database_full_market_fresh",
+            "recommended_price_source": "sequoia_x_sqlite",
+            "legacy_database_allowed": True,
+        }
+    if cache_is_fresh:
+        return {
+            "price_data_mode": "cache_full_market_fresh",
+            "recommended_price_source": "full_market_recent_price_cache.csv",
+            "legacy_database_allowed": False,
+        }
+    return {
+        "price_data_mode": "stale",
+        "recommended_price_source": "none",
+        "legacy_database_allowed": False,
+    }
+
+
 def build_reports() -> dict[str, Any]:
     """生成数据库检查和新鲜度报告。"""
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     current_date = date.today()
 
     if not DB_PATH.exists():
+        cache_info = read_full_market_cache_coverage(FULL_MARKET_CACHE)
+        cache_is_fresh = bool(cache_info.get("is_fresh"))
         payload = {
             "database_path": str(DB_PATH),
             "detected_price_table": "",
@@ -340,13 +400,20 @@ def build_reports() -> dict[str, Any]:
             "earliest_trade_date": "",
             "current_date": current_date.isoformat(),
             "stale_days": None,
-            "is_fresh": False,
+            "is_fresh": cache_is_fresh,
+            "database_is_fresh": False,
+            "cache_is_fresh": cache_is_fresh,
+            "full_market_cache": cache_info,
             "stock_count": 0,
             "row_count": 0,
-            "warning_message": "未找到 Sequoia-X SQLite 数据库，无法生成今日复盘。",
+            "warning_message": (
+                "未找到 Sequoia-X SQLite 数据库；独立全市场缓存可用于缓存型研究计算。"
+                if cache_is_fresh
+                else "未找到 Sequoia-X SQLite 数据库，且独立全市场缓存未达到新鲜度要求。"
+            ),
         }
-        payload.update({"price_data_mode": "stale", "recommended_price_source": "none", "cache_is_fresh": False})
-        write_outputs(payload, [], {}, [], {}, read_full_market_cache_coverage(FULL_MARKET_CACHE))
+        payload.update(choose_price_mode(database_is_fresh=False, cache_is_fresh=cache_is_fresh))
+        write_outputs(payload, [], {}, [], {}, cache_info)
         return payload
 
     with connect_readonly(DB_PATH) as conn:
@@ -369,7 +436,13 @@ def build_reports() -> dict[str, Any]:
                 "warning_message": "未能自动识别日线行情表，无法判断数据新鲜度。",
             }
             cache_info = read_full_market_cache_coverage(FULL_MARKET_CACHE)
-            payload.update({"price_data_mode": "cache_full_market_fresh" if cache_info.get("is_fresh") else "stale", "recommended_price_source": "full_market_recent_price_cache.csv" if cache_info.get("is_fresh") else "none", "cache_is_fresh": bool(cache_info.get("is_fresh"))})
+            payload.update(
+                {
+                    **choose_price_mode(database_is_fresh=False, cache_is_fresh=bool(cache_info.get("is_fresh"))),
+                    "database_is_fresh": False,
+                    "cache_is_fresh": bool(cache_info.get("is_fresh")),
+                }
+            )
             write_outputs(payload, tables, detected, [], {}, cache_info)
             return payload
 
@@ -390,15 +463,12 @@ def build_reports() -> dict[str, Any]:
     cache_info = read_full_market_cache_coverage(FULL_MARKET_CACHE)
     cache_is_fresh = bool(cache_info.get("is_fresh"))
     is_fresh = database_is_fresh or cache_is_fresh
-    if database_is_fresh:
-        price_data_mode = "database_full_market_fresh"
-        recommended_price_source = "sequoia_x_sqlite"
-    elif cache_is_fresh:
-        price_data_mode = "cache_full_market_fresh"
-        recommended_price_source = "full_market_recent_price_cache.csv"
-    else:
-        price_data_mode = "stale"
-        recommended_price_source = "sequoia_x_sqlite_stale"
+    selection = choose_price_mode(
+        database_is_fresh=database_is_fresh,
+        cache_is_fresh=cache_is_fresh,
+    )
+    price_data_mode = str(selection["price_data_mode"])
+    recommended_price_source = str(selection["recommended_price_source"])
     warning_message = ""
     if not is_fresh:
         if stale_days is not None and stale_days > STALE_DAY_LIMIT:
@@ -430,6 +500,7 @@ def build_reports() -> dict[str, Any]:
         "cache_is_fresh": cache_is_fresh,
         "price_data_mode": price_data_mode,
         "recommended_price_source": recommended_price_source,
+        "legacy_database_allowed": bool(selection["legacy_database_allowed"]),
         "full_market_cache": cache_info,
         "stock_count": summary["stock_count"],
         "row_count": summary["row_count"],

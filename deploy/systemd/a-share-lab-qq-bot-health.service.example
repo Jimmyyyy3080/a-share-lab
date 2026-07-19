@@ -1,0 +1,12 @@
+[Unit]
+Description=a-share-lab QQ bot daily health check
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/a-share-lab
+Environment=HOME=/home/ubuntu
+EnvironmentFile=/etc/qq-official-bot.env
+ExecStart=/home/ubuntu/venv/qq_bot/bin/python scripts/qq_bot_health_check.py --no-env-file --text
+StandardOutput=journal
+StandardError=journal

@@ -1,0 +1,38 @@
+[
+  {
+    "question": "浪潮信息现在多少钱",
+    "expected_intent": "realtime_quote",
+    "required_terms": ["浪潮信息", "行情时间"],
+    "forbidden_terms": ["cache", "open_not_checked", "market_sync_status", "#", "**"]
+  },
+  {
+    "question": "浪潮信息现在多少线",
+    "expected_intent": "realtime_quote",
+    "required_terms": ["浪潮信息", "行情时间"],
+    "forbidden_terms": ["cache", "open_not_checked", "market_sync_status", "#", "**"]
+  },
+  {
+    "question": "浪潮信息怎么样",
+    "expected_intent": "stock_deep_analysis",
+    "required_terms": ["【结论】", "【盘面】", "【我的判断】", "【后续观察】"],
+    "forbidden_terms": ["资金数据暂未通过校验\n• 资金数据暂未通过校验", "cache", "open_not_checked", "#", "**"]
+  },
+  {
+    "question": "天赐材料为什么上涨",
+    "expected_intent": "stock_deep_analysis",
+    "required_terms": ["【结论】", "【盘面】", "【我的判断】", "【后续观察】"],
+    "forbidden_terms": ["海外催化：无", "政策催化：无", "公司公告：无", "cache", "#", "**"]
+  },
+  {
+    "question": "半导体怎么看",
+    "expected_intent": "sector_topic",
+    "required_terms": ["【结论】", "【盘面】", "【前排个股】", "【我的判断】"],
+    "forbidden_terms": ["暂无通过校验的方向", "cache", "#", "**"]
+  },
+  {
+    "question": "今日盘中扫描",
+    "expected_intent": "help",
+    "required_terms": ["行业", "主题", "前排", "后续"],
+    "forbidden_terms": ["暂无通过校验的方向", "cache", "#", "**"]
+  }
+]

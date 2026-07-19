@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 LOG_DIR="${ROOT_DIR}/logs"
 LOCK_DIR="${ROOT_DIR}/outputs/intraday_missing_batch.lock"
 LOG_FILE="${LOG_DIR}/intraday_missing_batch_$(date +%F).log"
@@ -34,10 +34,21 @@ then
 fi
 
 if ! mkdir "${LOCK_DIR}" 2>/dev/null; then
-  echo "[$(date '+%Y-%m-%d %H:%M:%S')] intraday batch already running, skip." >> "${LOG_FILE}"
-  exit 0
+  LOCK_PID=""
+  [[ -f "${LOCK_DIR}/pid" ]] && LOCK_PID="$(cat "${LOCK_DIR}/pid" 2>/dev/null || true)"
+  if [[ -n "${LOCK_PID}" ]] && ps -p "${LOCK_PID}" >/dev/null 2>&1; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] intraday batch already running, skip. pid=${LOCK_PID}" >> "${LOG_FILE}"
+    exit 0
+  fi
+  echo "[$(date '+%Y-%m-%d %H:%M:%S')] remove stale intraday lock. pid=${LOCK_PID:-unknown}" >> "${LOG_FILE}"
+  rm -rf "${LOCK_DIR}"
+  if ! mkdir "${LOCK_DIR}" 2>/dev/null; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] intraday lock recreated by another process, skip." >> "${LOG_FILE}"
+    exit 0
+  fi
 fi
-trap 'rmdir "${LOCK_DIR}" 2>/dev/null || true' EXIT
+echo "$$" > "${LOCK_DIR}/pid"
+trap 'rm -f "${LOCK_DIR}/pid"; rmdir "${LOCK_DIR}" 2>/dev/null || true' EXIT
 
 if [[ -f "${ROOT_DIR}/.venv/bin/activate" ]]; then
   # shellcheck source=/dev/null
@@ -47,6 +58,6 @@ fi
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 {
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] start intraday missing batch"
-  "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/intraday_missing_batch.py" --batch-size "${INTRADAY_BATCH_SIZE:-40}" --days "${INTRADAY_DAYS:-365}" --sleep "${INTRADAY_SLEEP:-0.03}"
+  "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/intraday_missing_batch.py" --batch-size "${INTRADAY_BATCH_SIZE:-40}" --days "${INTRADAY_DAYS:-365}" --sleep "${INTRADAY_SLEEP:-0.03}" --import-timeout "${INTRADAY_IMPORT_TIMEOUT:-1800}"
   echo "[$(date '+%Y-%m-%d %H:%M:%S')] end intraday missing batch"
 } >> "${LOG_FILE}" 2>&1

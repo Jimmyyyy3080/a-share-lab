@@ -1,0 +1,21 @@
+[Unit]
+Description=a-share-lab post-close full-market synchronization
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/a-share-lab
+Environment=HOME=/home/ubuntu
+EnvironmentFile=/etc/qq-official-bot.env
+ExecStart=/home/ubuntu/venv/qq_bot/bin/python -u scripts/sync_market_eod.py --retry-missing
+TimeoutStartSec=7200
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

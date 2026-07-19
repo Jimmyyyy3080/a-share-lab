@@ -142,6 +142,70 @@ THEME_STOCK_HINTS = {
 }
 POSITIVE_KEYWORDS = ["增长", "加快", "上涨", "涨停", "走强", "中标", "增资", "回购", "获批", "发布", "上线", "突破", "扩产"]
 NEGATIVE_KEYWORDS = ["下降", "下滑", "亏损", "退市", "警报", "处罚", "调查", "风险", "违约", "短缺", "下调", "误导", "召回"]
+NEWS_CACHE_ITEM_FIELDS = (
+    "source",
+    "source_id",
+    "time",
+    "title",
+    "summary",
+    "url",
+    "related_stocks",
+    "category",
+    "impact_direction",
+    "themes",
+)
+NEWS_CACHE_SOURCE_FIELDS = ("source", "success", "fetched_count", "matched_count", "http_status")
+NEWS_SOURCE_IDS = {
+    "东方财富7x24快讯": "eastmoney_fast_news",
+    "新浪财经滚动新闻": "sina_finance_roll",
+}
+
+
+def _sanitize_news_item(item: dict[str, Any]) -> dict[str, Any]:
+    cleaned = {field: item.get(field) for field in NEWS_CACHE_ITEM_FIELDS if field in item}
+    if not cleaned.get("source_id"):
+        cleaned["source_id"] = NEWS_SOURCE_IDS.get(
+            str(cleaned.get("source") or ""),
+            "unknown_news_source",
+        )
+    return cleaned
+
+
+def _sanitize_source_status(item: dict[str, Any]) -> dict[str, Any]:
+    return {field: item.get(field) for field in NEWS_CACHE_SOURCE_FIELDS if field in item}
+
+
+def build_news_cache_payload(
+    day: str,
+    items: list[dict[str, Any]],
+    source_status: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Build the public, credential-free JSON sidecar payload."""
+
+    return {
+        "schema_version": "1.0",
+        "target_date": day,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "items": [_sanitize_news_item(item) for item in items],
+        "sources": [_sanitize_source_status(item) for item in source_status],
+    }
+
+
+def write_news_cache_atomic(payload: dict[str, Any], path: Path) -> Path:
+    """Atomically replace a news cache without leaving a false-success temp file."""
+
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temp = target.with_suffix(target.suffix + ".tmp")
+    try:
+        temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.replace(target)
+    finally:
+        try:
+            temp.unlink()
+        except FileNotFoundError:
+            pass
+    return target
 
 
 def build_session() -> requests.Session:
@@ -583,8 +647,12 @@ def render_news_markdown(day: str, items: list[dict[str, Any]], source_status: l
     return "\n".join(lines)
 
 
-def fetch_market_news(day: str, limit: int = 8, timeout: int = 10) -> tuple[str, dict[str, Any]]:
-    """按优先级抓取新闻，返回 Markdown 内容和状态。"""
+def _fetch_market_news_result(
+    day: str,
+    limit: int = 8,
+    timeout: int = 10,
+) -> tuple[str, dict[str, Any], list[dict[str, Any]]]:
+    """Fetch news once and retain selected items for internal cache writing."""
 
     source_status: list[dict[str, Any]] = []
     fetchers = [fetch_eastmoney_fast_news, fetch_sina_roll_news]
@@ -612,7 +680,14 @@ def fetch_market_news(day: str, limit: int = 8, timeout: int = 10) -> tuple[str,
             "live_order": False,
         },
     }
-    return render_news_markdown(day, selected_items, source_status), status
+    return render_news_markdown(day, selected_items, source_status), status, selected_items
+
+
+def fetch_market_news(day: str, limit: int = 8, timeout: int = 10) -> tuple[str, dict[str, Any]]:
+    """按优先级抓取新闻，返回 Markdown 内容和状态。"""
+
+    markdown, status, _ = _fetch_market_news_result(day, limit=limit, timeout=timeout)
+    return markdown, status
 
 
 def parse_args() -> argparse.Namespace:
@@ -620,18 +695,25 @@ def parse_args() -> argparse.Namespace:
 
     parser = argparse.ArgumentParser(description="自动抓取每日 A股重大消息")
     parser.add_argument("--date", default=date.today().isoformat(), help="日期，格式 YYYY-MM-DD")
-    parser.add_argument("--output", default=str(OUTPUT_DIR / f"market_news_{date.today().isoformat()}.md"), help="输出 Markdown 路径")
+    parser.add_argument("--output", default="", help="输出 Markdown 路径；默认跟随 --date")
     parser.add_argument("--status-output", default=str(STATUS_JSON), help="输出状态 JSON 路径")
     parser.add_argument("--limit", type=int, default=8, help="最多写入多少条新闻")
     parser.add_argument("--timeout", type=int, default=10, help="单个新闻源超时时间，秒")
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not args.output:
+        args.output = str(OUTPUT_DIR / f"market_news_{args.date}.md")
+    return args
 
 
 def main() -> int:
     """命令行入口。"""
 
     args = parse_args()
-    markdown, status = fetch_market_news(args.date, limit=args.limit, timeout=args.timeout)
+    markdown, status, selected_items = _fetch_market_news_result(
+        args.date,
+        limit=args.limit,
+        timeout=args.timeout,
+    )
     output_path = Path(args.output).resolve()
     status_path = Path(args.status_output).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -641,6 +723,14 @@ def main() -> int:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     data_path.write_text(markdown, encoding="utf-8")
     status_path.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+    if status.get("success"):
+        cache_payload = build_news_cache_payload(
+            args.date,
+            selected_items,
+            status.get("sources") or [],
+        )
+        write_news_cache_atomic(cache_payload, OUTPUT_DIR / f"market_news_{args.date}.json")
+        write_news_cache_atomic(cache_payload, OUTPUT_DIR / "market_news_latest.json")
     print(f"重大消息自动抓取已写入：{output_path}")
     print(f"结构化重大消息已写入：{data_path}")
     print(f"重大消息抓取状态已写入：{status_path}")

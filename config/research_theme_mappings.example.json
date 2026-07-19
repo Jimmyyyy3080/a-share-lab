@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "policy_mappings": [
+    {
+      "id": "ai_policy",
+      "keywords": ["人工智能", "算力", "服务器", "高质量发展"],
+      "themes": [
+        {"name": "算力", "aliases": ["AI服务器", "服务器"]},
+        {"name": "光模块", "aliases": ["CPO", "光通信"]},
+        {"name": "液冷", "aliases": ["数据中心液冷"]}
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": "domestic_substitution",
+      "keywords": ["国产替代", "自主可控", "信创"],
+      "themes": [
+        {"name": "半导体", "aliases": ["芯片", "集成电路"]},
+        {"name": "信创", "aliases": ["国产软件", "操作系统"]}
+      ],
+      "confidence": "medium"
+    }
+  ],
+  "overseas_mappings": [
+    {
+      "id": "nvidia_ai",
+      "keywords": ["英伟达", "NVIDIA", "AI芯片", "GPU"],
+      "themes": [
+        {"name": "算力", "aliases": ["AI服务器", "服务器"]},
+        {"name": "液冷", "aliases": ["数据中心液冷"]},
+        {"name": "光模块", "aliases": ["CPO", "光通信"]}
+      ],
+      "confidence": "medium"
+    },
+    {
+      "id": "micron_memory",
+      "keywords": ["美光", "Micron", "存储", "DRAM", "HBM"],
+      "themes": [
+        {"name": "存储", "aliases": ["存储芯片"]},
+        {"name": "HBM", "aliases": ["高带宽存储"]},
+        {"name": "DRAM", "aliases": ["内存"]}
+      ],
+      "confidence": "medium"
+    }
+  ]
+}

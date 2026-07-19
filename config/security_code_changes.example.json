@@ -1,0 +1,10 @@
+{
+  "changes": [
+    {
+      "old_code": "000001",
+      "new_code": "001001",
+      "effective_date": "2026-01-01",
+      "reason": "example_only"
+    }
+  ]
+}

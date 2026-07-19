@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 LOG_DIR="${ROOT_DIR}/logs"
 LOCK_DIR="${ROOT_DIR}/outputs/history_backfill_2022.lock"
 PID_FILE="${ROOT_DIR}/outputs/history_backfill_active.pid"

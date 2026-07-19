@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 cd "${ROOT_DIR}"
 
 if [[ -f "${ROOT_DIR}/.venv/bin/activate" ]]; then

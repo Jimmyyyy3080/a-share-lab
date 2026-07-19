@@ -1,0 +1,10 @@
+[Unit]
+Description=Run a-share-lab market synchronization at 15:20 on weekdays
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:20:00 Asia/Shanghai
+Persistent=true
+Unit=a-share-lab-market-sync.service
+
+[Install]
+WantedBy=timers.target

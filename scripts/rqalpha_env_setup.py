@@ -31,7 +31,7 @@ STATUS_PATH = OUTPUT_DIR / "rqalpha_env_setup_status.json"
 REPORT_PATH = OUTPUT_DIR / "rqalpha_env_setup_report.md"
 FULL_MARKET_CACHE = OUTPUT_DIR / "full_market_recent_price_cache.csv"
 DEFAULT_BUNDLE_PATH = Path.home() / ".rqalpha" / "bundle"
-EXPLICIT_USER_BUNDLE_PATH = Path("/Users/chenliangyuan/.rqalpha/bundle")
+EXPLICIT_USER_BUNDLE_PATH = DEFAULT_BUNDLE_PATH
 PROJECT_BUNDLE_PATH = PROJECT_ROOT / "data" / "rqalpha_bundle"
 DEFAULT_TIMEOUT_SECONDS = int(os.environ.get("RQALPHA_UPDATE_BUNDLE_TIMEOUT", "90"))
 

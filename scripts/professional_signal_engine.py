@@ -20,15 +20,22 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass
+import os
 from pathlib import Path
+import sys
 from typing import Any
 
 import pandas as pd
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from qq_bot.adjusted_prices import PriceBasisRouter, PriceBasisSelection, create_price_basis_router, expected_raw_latest_date
+from qq_bot.config import DATA_FRESHNESS_PATH
 from validate_price_cache import validate_cache
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 OUTPUT_DIR = PROJECT_ROOT / "outputs"
 FULL_MARKET_CACHE = OUTPUT_DIR / "full_market_recent_price_cache.csv"
 CACHE_CANDIDATES_CSV = OUTPUT_DIR / "cache_based_candidates.csv"
@@ -125,26 +132,70 @@ def macd_status(close: pd.Series) -> tuple[str, float, float, float, float]:
     return status, safe_float(dif.iloc[-1]), safe_float(dea.iloc[-1]), safe_float(bar.iloc[-1]), prev_bar
 
 
-def ensure_price_cache_valid() -> None:
+def ensure_price_cache_valid(price_df: pd.DataFrame | None = None) -> None:
     """正式计算前校验全市场缓存价格口径。"""
+    if price_df is not None:
+        required = {"stock_code", "date", "open", "high", "low", "close", "volume", "amount"}
+        if required - set(price_df.columns):
+            raise RuntimeError("行情缓存价格校验失败：字段不完整。")
+        if price_df.duplicated(["stock_code", "date"]).any():
+            raise RuntimeError("行情缓存价格校验失败：存在重复键。")
+        invalid = (
+            (price_df["close"] <= 0)
+            | (price_df["low"] > price_df["high"])
+            | (price_df["open"] < price_df["low"])
+            | (price_df["open"] > price_df["high"])
+            | (price_df["close"] < price_df["low"])
+            | (price_df["close"] > price_df["high"])
+        )
+        if bool(invalid.fillna(True).any()):
+            raise RuntimeError("行情缓存价格校验失败：价格结构异常。")
+        return
     payload = validate_cache(FULL_MARKET_CACHE, write_outputs=True)
     if not payload.get("is_valid"):
         raise RuntimeError("行情缓存价格校验失败，请先修复 outputs/full_market_recent_price_cache.csv。")
 
 
-def load_price_cache(path: Path) -> pd.DataFrame:
+def select_calculation_price_basis(
+    *,
+    router: PriceBasisRouter | None = None,
+    expected_latest_date: str = "",
+) -> PriceBasisSelection:
+    selected_router = router or create_price_basis_router()
+    expected = expected_latest_date or expected_raw_latest_date(DATA_FRESHNESS_PATH)
+    return selected_router.for_calculation(expected_latest_date=expected)
+
+
+def load_price_cache(path: Path, *, max_trade_dates: int = 260, chunksize: int = 250_000) -> pd.DataFrame:
     """读取全市场未复权行情缓存。"""
     if not path.exists():
         raise FileNotFoundError(f"未找到全市场行情缓存：{path}")
-    df = pd.read_csv(path, dtype={"stock_code": str}).fillna("")
     required = {"stock_code", "date", "open", "high", "low", "close", "volume", "amount"}
-    missing = required - set(df.columns)
+    header = pd.read_csv(path, nrows=0)
+    missing = required - set(header.columns)
     if missing:
         raise RuntimeError(f"全市场行情缓存缺少字段：{sorted(missing)}")
+    dates: set[str] = set()
+    for chunk in pd.read_csv(path, usecols=["date"], chunksize=max(1, int(chunksize))):
+        dates.update(chunk["date"].dropna().astype(str).str[:10].tolist())
+    selected_dates = set(sorted(dates)[-max(1, int(max_trade_dates)) :])
+    frames: list[pd.DataFrame] = []
+    usecols = ["stock_code", "date", "open", "high", "low", "close", "volume", "amount"]
+    for chunk in pd.read_csv(
+        path,
+        usecols=usecols,
+        dtype={"stock_code": str},
+        chunksize=max(1, int(chunksize)),
+    ):
+        work = chunk[chunk["date"].astype(str).str[:10].isin(selected_dates)].copy()
+        if not work.empty:
+            frames.append(work)
+    df = pd.concat(frames, ignore_index=True).fillna("") if frames else pd.DataFrame(columns=usecols)
     df["stock_code"] = df["stock_code"].astype(str).str.zfill(6)
     for col in ["open", "high", "low", "close", "volume", "amount"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = df.dropna(subset=["close"]).sort_values(["stock_code", "date"]).reset_index(drop=True)
+    df.attrs["loaded_trade_date_count"] = len(selected_dates)
     return df
 
 
@@ -665,10 +716,26 @@ def score_one(row: pd.Series, market: MarketRegime) -> tuple[float, str, str, st
     return score, level, "、".join(risk_flags) if risk_flags else "无", watch
 
 
+def attach_data_date(signals: pd.DataFrame, price_df: pd.DataFrame) -> pd.DataFrame:
+    """Attach the explicit latest price date used by the signal calculation."""
+    result = signals.copy()
+    if "date" not in price_df.columns or price_df.empty:
+        result["data_date"] = ""
+        return result
+    dates = price_df["date"].dropna().astype(str).str[:10]
+    result["data_date"] = str(dates.max()) if not dates.empty else ""
+    return result
+
+
 def build_professional_signals() -> tuple[pd.DataFrame, MarketRegime, pd.DataFrame]:
     """构建专业信号表、市场环境和板块统计表。"""
-    ensure_price_cache_valid()
-    price_df = load_price_cache(FULL_MARKET_CACHE)
+    max_trade_dates = int(os.environ.get("PROFESSIONAL_SIGNAL_MAX_TRADE_DATES", "260") or "260")
+    price_selection = select_calculation_price_basis()
+    price_df = load_price_cache(price_selection.path, max_trade_dates=max_trade_dates)
+    price_df.attrs["price_basis"] = price_selection.basis
+    price_df.attrs["adjust_status"] = price_selection.status
+    price_df.attrs["adjustment_source"] = price_selection.source
+    ensure_price_cache_valid(price_df)
     index_df = load_index_cache(INDEX_CACHE_CSV)
     universe = candidate_universe()
     market = market_regime(index_df)
@@ -710,10 +777,12 @@ def build_professional_signals() -> tuple[pd.DataFrame, MarketRegime, pd.DataFra
     signals["close_above_ma20"] = signals["close_above_ma20"].map(bool_text)
     signals["ma_bullish"] = signals["ma_bullish"].map(bool_text)
     signals["rps120_enabled"] = signals["rps120_enabled"].map(bool_text)
+    signals = attach_data_date(signals, price_df)
 
     output_columns = [
         "stock_code",
         "stock_name",
+        "data_date",
         "industry",
         "sector",
         "close",
@@ -914,6 +983,9 @@ def write_outputs(signals: pd.DataFrame, market: MarketRegime, sector_stats: pd.
 
 def main() -> int:
     """命令行入口。"""
+    if "--check-imports" in sys.argv[1:]:
+        print("imports ok")
+        return 0
     signals, market, sector_stats = build_professional_signals()
     write_outputs(signals, market, sector_stats)
     print(f"专业量化触发信号 CSV 已生成：{OUTPUT_CSV}")

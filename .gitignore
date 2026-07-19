@@ -5,14 +5,37 @@ __pycache__/
 
 # 运行时数据（不要提交到 Git）
 qq_bot/data/
+data/daily_news_*.md
+!data/daily_news_example.md
+data/daily_report_*.md
+data/stock_basic_cache.csv
 
 # 输出目录（太大，且每次运行不同）
-outputs/*.csv
-outputs/*.json
-outputs/*.md
-outputs/*.docx
-outputs/intraday/
-outputs/archive/
+output/
+outputs/
+test-results/
+.superpowers/
+docs/superpowers/
+data/security_master.csv
+data/security_master.csv.*
+
+# 内部运行记录（公开仓库只保留架构、PRD 和使用文档）
+docs/CHANGELOG.md
+docs/DAILY_AUTO_RUN.md
+docs/RQALPHA_LOCAL_BUNDLE_PLAN.md
+docs/hermes_integration_report.md
+docs/install_report_*.md
+docs/project_health_check.md
+docs/PROJECT_CONTEXT.md
+
+# 生成的全市场前端数据
+web/assets/kline/
+web/assets/visual_dashboard_data.js
+web/assets/visual_screener_data.js
+
+# 本地外部仓库（不作为本仓库源码发布）
+Sequoia-X/
+repos/
 
 # IDE/OS 文件
 .DS_Store
@@ -28,5 +51,10 @@ logs/
 
 # 凭据/配置
 config/*.env
+config/qq_bot_entitlements.json
+config/qq_bot_entitlements.local.json
+config/qq_bot_official_group_openids.json
+config/research_theme_mappings.json
+config/sector_aliases.json
 .env
 *.env.local

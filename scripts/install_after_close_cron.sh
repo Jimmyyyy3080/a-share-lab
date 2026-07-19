@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 PIPELINE="${ROOT_DIR}/scripts/after_close_auto_pipeline.sh"
 START_MARK="A_SHARE_AFTER_CLOSE_START"
 END_MARK="A_SHARE_AFTER_CLOSE_END"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from qq_bot.config import DISCLAIMER
 
@@ -66,7 +67,10 @@ class QQBotMessageHandlerTest(unittest.TestCase):
                 intent = parse_intent(text)
                 self.assertEqual((intent["type"], intent["target"]), expected)
 
+        self.assertEqual(parse_intent("半导体")["type"], "sector_topic")
+
     def test_handle_message_returns_and_optionally_sends_debug_reply(self) -> None:
+        from qq_bot.entitlements import EntitlementStore
         from qq_bot.message_handler import handle_message
 
         event = {
@@ -76,7 +80,11 @@ class QQBotMessageHandlerTest(unittest.TestCase):
             "user_id": 999,
             "raw_message": "300390",
         }
-        result = handle_message(event, send=False)
+        with patch(
+            "qq_bot.message_handler.query_data_trust_status",
+            return_value={"status": "fresh", "latest_trade_date": "2026-06-25", "official_push_allowed": True},
+        ):
+            result = handle_message(event, send=False, entitlement_store=EntitlementStore(groups={123456: "advanced"}))
 
         self.assertEqual(result["intent"]["type"], "stock")
         self.assertFalse(result["sent"])

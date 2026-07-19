@@ -1970,3 +1970,47 @@ body.modal-open {
     min-height: 420px;
   }
 }
+
+/* ===== New View Styles ===== */
+
+/* Robot Status */
+.pipe-detail { display: flex; flex-direction: column; gap: 6px; }
+.pipe-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.pipe-row span { color: var(--muted); }
+.pipe-row strong { color: var(--text); max-width: 60%; text-align: right; word-break: break-all; }
+.stat-ok { color: var(--green); font-weight: 600; }
+.stat-warn { color: var(--amber); font-weight: 600; }
+.stat-bad { color: var(--red); font-weight: 600; }
+
+/* Strategy Cards */
+.strategy-grid { display: flex; flex-direction: column; gap: 12px; }
+.strategy-card { background: var(--surface-soft); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
+.strategy-card header { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.strategy-card header strong { font-size: 16px; }
+.strategy-card header code { font-size: 12px; color: var(--muted); }
+.strategy-meaning { color: var(--text); line-height: 1.6; margin-bottom: 8px; }
+.strategy-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.strategy-detail p { color: var(--text); line-height: 1.6; }
+.strategy-detail ul { margin: 4px 0 0 16px; color: var(--muted); }
+
+/* Alert Timeline */
+.alert-timeline { display: flex; flex-direction: column; gap: 8px; }
+.alert-timeline .timeline-item { padding: 10px 12px; border-left: 3px solid var(--line); background: var(--surface-soft); border-radius: 0 var(--radius) var(--radius) 0; }
+.alert-timeline .timeline-item.warning { border-left-color: var(--amber); }
+.alert-timeline .timeline-item.info { border-left-color: var(--blue); }
+.alert-timeline .timeline-item.error { border-left-color: var(--red); }
+.alert-type-badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; margin-bottom: 4px; }
+.alert-type-badge.data_anomaly { background: rgba(239, 71, 111, 0.15); color: var(--red); }
+.alert-type-badge.data_repair { background: rgba(40, 199, 111, 0.15); color: var(--green); }
+.alert-type-badge.watch_pool { background: rgba(22, 136, 232, 0.15); color: var(--blue); }
+
+/* Audit */
+.audit-task-card { padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 8px; display: flex; flex-direction: column; gap: 4px; }
+.audit-task-card.bad { border-color: var(--red); background: rgba(239, 71, 111, 0.06); }
+.audit-task-card strong { font-size: 14px; }
+.audit-task-card p { color: var(--muted); font-size: 13px; }
+.audit-task-card small { color: var(--muted); font-size: 12px; }
+.audit-summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.audit-summary-grid div { padding: 10px; background: var(--surface-soft); border-radius: var(--radius); }
+.audit-summary-grid span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.audit-summary-grid strong { font-size: 18px; }

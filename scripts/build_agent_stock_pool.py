@@ -280,6 +280,7 @@ def build_pool() -> tuple[pd.DataFrame, dict[str, Any]]:
             "sector": safe_text(item.get("sector")),
             "theme": safe_text(item.get("security_theme") or item.get("concept")),
             "close": safe_float(item.get("close")),
+            "pct_1d": safe_float(item.get("pct_1d")),
             "pct_20d": safe_float(item.get("pct_20d_clean", item.get("pct_20d"))),
             "pct_60d": safe_float(item.get("pct_60d_clean", item.get("pct_60d"))),
             "rps20": safe_float(item.get("rps20")),

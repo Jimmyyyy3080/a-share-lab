@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,15 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parents[1]
+OUTPUTS = ROOT / "outputs"
+DATA = ROOT / "data"
+WEB_ASSETS = ROOT / "web" / "assets"
+KLINE_DIR = WEB_ASSETS / "kline"
+CONCEPT_MEMBERSHIP_CSV = OUTPUTS / "eastmoney_concept_membership.csv"
+
+# Strategy explanations loader
+sys.path.insert(0, str(ROOT))
+from scripts.strategy_explanations import load_strategy_explanations  # noqa: E402
 OUTPUTS = ROOT / "outputs"
 DATA = ROOT / "data"
 WEB_ASSETS = ROOT / "web" / "assets"
@@ -1033,6 +1043,275 @@ def build_data_quality(screener_rows: list[dict[str, Any]], kline_file_count: in
     }
 
 
+
+def build_robot_status(market: dict[str, Any]) -> dict[str, Any]:
+    """Build robot & sync status from pipeline status files."""
+    pipeline = read_json(OUTPUTS / "stable_daily_pipeline_status.json")
+    telegram = {}
+    status_files = sorted(OUTPUTS.glob("telegram_stable_daily_status_*.json"))
+    if status_files:
+        telegram = read_json(status_files[-1])
+    baostock = read_json(OUTPUTS / "stable_baostock_latest_probe.json")
+    freshness = market.get("freshness", {})
+
+    sync_history: list[dict[str, Any]] = []
+    for path in sorted(OUTPUTS.glob("telegram_stable_daily_status_*.json")):
+        data = read_json(path)
+        if data:
+            sync_history.append({
+                "date": data.get("report_date", ""),
+                "target_date": data.get("target_date", ""),
+                "success": data.get("success", False),
+                "message_sent": data.get("message_sent", False),
+                "document_sent": data.get("document_sent", False),
+                "report_docx": str(data.get("docx", "")),
+                "generated_at": data.get("message_response", {}).get("result", {}).get("date", ""),
+            })
+    sync_results = sync_history[-7:] if sync_history else []
+
+    baostock_ok = False
+    baostock_error = baostock.get("error", "")
+    if baostock.get("results"):
+        ok_results = [r for r in baostock["results"] if isinstance(r, dict) and r.get("ok")]
+        baostock_ok = len(ok_results) > 0
+
+    return {
+        "robot_online": pipeline.get("status") == "success" or telegram.get("success", False),
+        "pipeline_status": pipeline.get("status", "unknown"),
+        "pipeline_reason": pipeline.get("reason", ""),
+        "pipeline_generated_at": pipeline.get("generated_at", ""),
+        "pipeline_target_date": pipeline.get("target_date", ""),
+        "telegram_success": telegram.get("success", False),
+        "telegram_date": telegram.get("report_date", ""),
+        "telegram_target_date": telegram.get("target_date", ""),
+        "baostock_available": baostock_ok,
+        "baostock_probe_date": baostock.get("generated_at", ""),
+        "baostock_error": baostock_error,
+        "data_fresh": freshness.get("is_fresh", False),
+        "data_coverage_ratio": freshness.get("coverage_ratio", 0),
+        "data_stale_days": freshness.get("stale_days", 0),
+        "data_latest_trade_date": market.get("latest_trade_date", ""),
+        "data_stock_count": freshness.get("latest_trade_date_stock_count", 0),
+        "data_max_stock_coverage": freshness.get("max_daily_stock_coverage", 0),
+        "data_median_trade_days": freshness.get("median_trade_days", 0),
+        "data_recent_coverage": freshness.get("recent_10_date_coverage", []),
+        "sync_results": sync_results,
+        "project_boundary": pipeline.get("project_boundary", {}),
+        "log_file": pipeline.get("log_file", ""),
+    }
+
+
+def build_index_kline(price: pd.DataFrame) -> dict[str, Any]:
+    """Compute market index OHLC-style data from individual stock data."""
+    if price.empty:
+        return {"items": []}
+
+    daily = (
+        price.groupby("date")
+        .agg(
+            close_price=("close", "mean"),
+            high_return=("pct_1d", lambda s: float(s.quantile(0.95)) if len(s) > 0 else 0),
+            low_return=("pct_1d", lambda s: float(s.quantile(0.05)) if len(s) > 0 else 0),
+            avg_return=("pct_1d", "mean"),
+            volume=("volume", "sum"),
+            amount=("amount", "sum"),
+            stock_count=("stock_code", "nunique"),
+            up_count=("pct_1d", lambda s: int((s > 0).sum())),
+            down_count=("pct_1d", lambda s: int((s < 0).sum())),
+        )
+        .reset_index()
+        .sort_values("date")
+    )
+
+    # Build index level from cumulative returns
+    daily["index_level"] = (1 + daily["avg_return"].fillna(0) / 100).cumprod()
+    first_close = daily["close_price"].iloc[0] if len(daily) > 0 else 1000
+    daily["index_open"] = daily["index_level"].shift(1).fillna(first_close)
+    daily["index_high"] = daily["index_level"] * (1 + daily["high_return"].fillna(0) / 100)
+    daily["index_low"] = daily["index_level"] * (1 + daily["low_return"].fillna(0) / 100)
+    daily["index_close"] = daily["index_level"]
+
+    # MA lines
+    daily["ma5"] = daily["index_level"].rolling(5, min_periods=3).mean()
+    daily["ma10"] = daily["index_level"].rolling(10, min_periods=5).mean()
+    daily["ma20"] = daily["index_level"].rolling(20, min_periods=10).mean()
+    daily["ma60"] = daily["index_level"].rolling(60, min_periods=20).mean()
+
+    daily["date"] = daily["date"].dt.strftime("%Y-%m-%d")
+
+    return {
+        "items": records(
+            daily.tail(200),
+            ["date", "index_open", "index_high", "index_low", "index_close",
+             "volume", "amount", "stock_count", "up_count", "down_count",
+             "avg_return", "ma5", "ma10", "ma20", "ma60"],
+        ),
+    }
+
+
+def build_strategies() -> dict[str, Any]:
+    """Load strategy explanations from config."""
+    try:
+        explanations = load_strategy_explanations()
+    except Exception:
+        explanations = {}
+
+    items: list[dict[str, Any]] = []
+    for key, data in explanations.items():
+        items.append({
+            "key": key,
+            "strategy_name": data.get("strategy_name", key),
+            "chinese_name": data.get("chinese_name", ""),
+            "meaning": data.get("meaning", ""),
+            "measured_indicators": data.get("measured_indicators", []),
+            "signal_interpretation": data.get("signal_interpretation", ""),
+            "suitable_market_environment": data.get("suitable_market_environment", ""),
+            "false_signal_risk": data.get("false_signal_risk", ""),
+            "risk_note": data.get("risk_note", ""),
+        })
+
+    return {"items": items, "count": len(items)}
+
+
+def build_alerts(screener_rows: list[dict[str, Any]], watchlist_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build alert timeline from watch pool changes and data anomalies."""
+    alerts: list[dict[str, Any]] = []
+
+    for row in (screener_rows or []):
+        status = row.get("repair_status", "")
+        if status == "unrepaired":
+            alerts.append({
+                "type": "data_anomaly",
+                "severity": "warning",
+                "date": "",
+                "target": f"{row.get('stock_name', '')}({row.get('stock_code', '')})",
+                "reason": f"数据异常阻断：{row.get('repair_actions', '因子值超出阈值')}",
+                "source": "data_quality",
+            })
+        elif status == "repaired":
+            alerts.append({
+                "type": "data_repair",
+                "severity": "info",
+                "date": "",
+                "target": f"{row.get('stock_name', '')}({row.get('stock_code', '')})",
+                "reason": f"数据自动修复：{row.get('repair_actions', '')}",
+                "source": "data_quality",
+            })
+
+    alerts.sort(key=lambda x: x.get("date", ""), reverse=True)
+    return {
+        "items": alerts[:100],
+        "total_count": len(alerts),
+        "data_anomalies": len([a for a in alerts if a["type"] == "data_anomaly"]),
+        "data_repairs": len([a for a in alerts if a["type"] == "data_repair"]),
+    }
+
+
+def build_source_health() -> dict[str, Any]:
+    """Build data source health summary."""
+    baostock = read_json(OUTPUTS / "stable_baostock_latest_probe.json")
+    pipeline = read_json(OUTPUTS / "stable_daily_pipeline_status.json")
+    security_master = read_json(OUTPUTS / "security_master_status.json")
+
+    sources = [
+        {
+            "name": "baostock",
+            "label": "Baostock 行情源",
+            "available": bool(baostock.get("results")),
+            "last_check": baostock.get("generated_at", ""),
+            "error": baostock.get("error", ""),
+            "latest_trade_date": baostock.get("latest_available_trade_date", ""),
+        },
+        {
+            "name": "akshare",
+            "label": "AKShare 因子源",
+            "available": True,
+            "last_check": "",
+            "error": "",
+            "latest_trade_date": "",
+        },
+        {
+            "name": "eastmoney",
+            "label": "东方财富概念归属",
+            "available": True,
+            "last_check": "",
+            "error": "",
+            "latest_trade_date": "",
+        },
+        {
+            "name": "daily_pipeline",
+            "label": "每日管线",
+            "available": pipeline.get("status") == "success",
+            "last_check": pipeline.get("generated_at", ""),
+            "error": pipeline.get("reason", ""),
+            "latest_trade_date": pipeline.get("target_date", ""),
+        },
+        {
+            "name": "security_master",
+            "label": "证券主表",
+            "available": bool(security_master.get("ok", False)),
+            "last_check": security_master.get("generated_at", ""),
+            "error": security_master.get("error", ""),
+            "latest_trade_date": "",
+        },
+    ]
+
+    healthy = sum(1 for s in sources if s["available"])
+    failed = sum(1 for s in sources if not s["available"] and s.get("error"))
+
+    return {
+        "sources": sources,
+        "healthy_count": healthy,
+        "failed_count": failed,
+        "total_count": len(sources),
+    }
+
+
+def build_audit(data_quality: dict[str, Any]) -> dict[str, Any]:
+    """Build audit summary with failed tasks and review items."""
+    pipeline = read_json(OUTPUTS / "stable_daily_pipeline_status.json")
+
+    failed_tasks: list[dict[str, Any]] = []
+    if pipeline.get("status") == "failed":
+        failed_tasks.append({
+            "task": "daily_research_loop",
+            "status": "failed",
+            "reason": pipeline.get("reason", ""),
+            "time": pipeline.get("generated_at", ""),
+            "target_date": pipeline.get("target_date", ""),
+        })
+
+    rebuild_status = read_json(OUTPUTS / "rebuild_target_date_status.json")
+    if rebuild_status and rebuild_status.get("status") == "failed":
+        failed_tasks.append({
+            "task": "rebuild_target_date",
+            "status": "failed",
+            "reason": f"Total rows: {rebuild_status.get('total_rows', 0)}, Processed: {rebuild_status.get('processed_rows', 0)}",
+            "time": rebuild_status.get("generated_at", ""),
+            "target_date": rebuild_status.get("target_date", ""),
+        })
+
+    quality_summary = data_quality.get("summary", {})
+    data_quality_issues = data_quality.get("issues", [])
+
+    return {
+        "failed_tasks": failed_tasks[:10],
+        "data_quality_score": data_quality.get("score", 0),
+        "abnormal_rows": quality_summary.get("abnormal_rows", 0),
+        "repaired_rows": quality_summary.get("repaired_rows", 0),
+        "unrepaired_rows": quality_summary.get("unrepaired_rows", 0),
+        "risk_rows": quality_summary.get("risk_rows", 0),
+        "kline_file_count": quality_summary.get("kline_file_count", 0),
+        "issues_to_review": [{
+            "stock_code": r.get("stock_code", ""),
+            "stock_name": r.get("stock_name", ""),
+            "industry": r.get("industry", ""),
+            "issue": f"修复状态 {r.get('repair_status', '')}：{r.get('repair_actions', '')}",
+            "risk_flags": r.get("risk_flags", ""),
+        } for r in data_quality_issues[:30] if r.get("repair_status") in ("repaired", "unrepaired")],
+    }
+
+
 def build_payload() -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     price = add_price_features(load_price_frame())
     snap = latest_snapshot(price)
@@ -1249,6 +1528,7 @@ def build_payload() -> tuple[dict[str, Any], list[dict[str, Any]], int]:
 
     payload = {
         "meta": {
+            "index_latest_close": 0,  # populated later in build_payload
             "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "project_root": str(ROOT),
             "disclaimer": "本工作台仅用于市场研究、可视化和模拟跟踪，不构成投资建议，不做自动交易，不做实盘下单。",
@@ -1275,6 +1555,51 @@ def build_payload() -> tuple[dict[str, Any], list[dict[str, Any]], int]:
         "agent_context": agent_context,
         "data_quality": data_quality,
     }
+    # New read-only dashboard sections
+    robot_status = build_robot_status(market)
+    index_kline = build_index_kline(price)
+    strategies = build_strategies()
+
+    # Add backtest performance context to strategies
+    strategies["backtest_metrics"] = backtest.get("metrics", [])
+    strategies["portfolio_backtest"] = {"local_portfolio": {}}
+
+    # Add local portfolio backtest
+    local_prices = read_csv(OUTPUTS / "local_signal_portfolio_backtest.csv")
+    if not local_prices.empty:
+        for col in ["daily_return", "cumulative_return"]:
+            local_prices[col] = pd.to_numeric(local_prices[col], errors="coerce")
+        local_prices = local_prices.dropna(subset=["cumulative_return"])
+        local_nav = local_prices["cumulative_return"].values
+        cummax = -1.0
+        max_dd = 0
+        for v in local_nav:
+            cummax = max(cummax, v) if cummax >= 0 else v
+            if cummax > 0:
+                dd = v / cummax - 1
+                if dd < max_dd: max_dd = dd
+
+        strategies["portfolio_backtest"]["local_portfolio"] = {
+            "total_days": len(local_prices),
+            "avg_daily_return": safe_float(float(local_prices["daily_return"].mean()) * 100, 4),
+            "total_return": safe_float(float(local_prices["cumulative_return"].iloc[-1]) * 100, 2) if len(local_prices) > 0 else None,
+            "max_drawdown": safe_float(max_dd * 100, 2),
+            "latest_date": str(local_prices["date"].iloc[-1]) if len(local_prices) > 0 else "",
+            "latest_nav": safe_float(float(local_prices["cumulative_return"].iloc[-1]), 4) if len(local_prices) > 0 else None,
+            "latest_holdings": str(local_prices["holdings"].iloc[-1]) if len(local_prices) > 0 else "",
+        }
+
+    alerts = build_alerts(screener_rows, watchlist_records)
+    source_health = build_source_health()
+    audit = build_audit(data_quality)
+
+    payload["robot_status"] = robot_status
+    payload["index_kline"] = index_kline
+    payload["strategies"] = strategies
+    payload["alerts"] = alerts
+    payload["source_health"] = source_health
+    payload["audit"] = audit
+
     payload["screener_summary"] = {
         "row_count": len(screener_rows),
         "kline_file_count": kline_file_count,

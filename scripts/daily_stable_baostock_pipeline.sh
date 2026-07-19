@@ -5,7 +5,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 OUTPUT_DIR="${ROOT_DIR}/outputs"
 LOG_DIR="${ROOT_DIR}/logs"
 CONFIG_FILE="${ROOT_DIR}/config/telegram.env"
@@ -106,6 +106,12 @@ log "稳定版 baostock 日常流水线启动。"
 log "工作目录：${ROOT_DIR}"
 log "日志文件：${LOG_FILE}"
 log "Python：$(${PYTHON_BIN} --version 2>&1)"
+
+if ! "${PYTHON_BIN}" -c 'import exchange_calendars' >/dev/null 2>&1; then
+  log "运行环境缺少 exchange_calendars，无法可靠判断交易日，停止自动流水线。"
+  write_status "failed" "exchange_calendars missing in pipeline interpreter" "" ""
+  exit 1
+fi
 
 probe_latest_baostock_date() {
   "${PYTHON_BIN}" - "$PROBE_JSON" <<'PY'
@@ -271,9 +277,9 @@ fi
 
 if [[ "${REBUILD_NEEDED}" == "1" ]]; then
   log "开始用 rebuild_target_date_baostock.py 重建目标日：${TARGET_DATE}"
-  log "执行命令：PYTHONUNBUFFERED=1 ${PYTHON_BIN} -u scripts/rebuild_target_date_baostock.py --target-date ${TARGET_DATE} --resume --sleep 0.2"
+  log "执行命令：PYTHONUNBUFFERED=1 ${PYTHON_BIN} -u scripts/rebuild_target_date_baostock.py --target-date ${TARGET_DATE} --resume --sleep 0.2 --request-timeout ${BAOSTOCK_REQUEST_TIMEOUT:-45}"
   set +e
-  "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/rebuild_target_date_baostock.py" --target-date "${TARGET_DATE}" --resume --sleep 0.2
+  "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/rebuild_target_date_baostock.py" --target-date "${TARGET_DATE}" --resume --sleep 0.2 --request-timeout "${BAOSTOCK_REQUEST_TIMEOUT:-45}"
   REBUILD_RC=$?
   set -e
   if [[ "${REBUILD_RC}" -ne 0 ]]; then
@@ -285,6 +291,30 @@ if [[ "${REBUILD_NEEDED}" == "1" ]]; then
   log "目标日重建脚本成功完成：${TARGET_DATE}"
 else
   log "跳过 rebuild：目标日 ${TARGET_DATE} 已由本地全市场缓存覆盖。"
+fi
+
+log "刷新证券主数据，供退市、上市与代码变更缺口分类使用。"
+if ! "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/sync_security_master.py"; then
+  log "证券主数据刷新失败，不能可靠解释目标日缺失证券。"
+  write_status "failed" "sync_security_master.py failed" "${TARGET_DATE}" ""
+  exit 1
+fi
+
+log "扫描最近 10 个交易日的历史覆盖缺口（失败时保留原可信缓存）。"
+set +e
+"${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/repair_recent_daily_coverage.py" \
+  --scan-recent-sessions 10 \
+  --history-offset 30 \
+  --batch-size 300 \
+  --max-retry 6000
+RECENT_REPAIR_RC=$?
+set -e
+if [[ "${RECENT_REPAIR_RC}" -eq 0 ]]; then
+  log "最近交易日日线覆盖复核完成。"
+else
+  log "最近交易日日线覆盖仍有未解释缺口，退出码：${RECENT_REPAIR_RC}；正式缓存未被残缺分区覆盖。"
+  write_status "failed" "repair_recent_daily_coverage.py failed" "${TARGET_DATE}" ""
+  exit 1
 fi
 
 log "运行价格校验 validate_price_cache.py..."
@@ -375,15 +405,26 @@ else
   log "真实概念板块归属更新失败，退出码：${CONCEPT_RC}；可视化将继续使用上一次成功缓存。"
 fi
 
-log "开始构建可视化工作台数据（失败不影响日报和 Telegram）。"
-set +e
-"${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/build_visual_dashboard_data.py"
-VISUAL_RC=$?
-set -e
-if [[ "${VISUAL_RC}" -eq 0 ]]; then
-  log "可视化工作台数据已更新：${OUTPUT_DIR}/visual_dashboard_data.json；页面：${ROOT_DIR}/web/a_share_dashboard.html"
-else
-  log "可视化工作台数据构建失败，退出码：${VISUAL_RC}；本地 Word 日报仍保留。"
+log "基于可信全市场日线更新 AKQuant 横截面因子。"
+if ! "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/akquant_factor_adapter.py"; then
+  log "AKQuant 因子更新失败，不允许继续沿用旧因子。"
+  write_status "failed" "akquant_factor_adapter.py failed" "${TARGET_DATE}" "${REPORT_DOCX}"
+  exit 1
+fi
+
+log "开始构建包含当前因子的可视化工作台数据。"
+if ! "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/build_visual_dashboard_data.py"; then
+  log "可视化工作台数据构建失败，不允许智能体股票池沿用旧截面。"
+  write_status "failed" "build_visual_dashboard_data.py failed" "${TARGET_DATE}" "${REPORT_DOCX}"
+  exit 1
+fi
+log "可视化工作台数据已更新：${OUTPUT_DIR}/visual_dashboard_data.json；页面：${ROOT_DIR}/web/a_share_dashboard.html"
+
+log "基于当前可视化截面生成智能体标准股票池。"
+if ! "${PYTHON_BIN}" -u "${ROOT_DIR}/scripts/build_agent_stock_pool.py"; then
+  log "智能体标准股票池生成失败，不允许 QQ 继续读取旧股票池。"
+  write_status "failed" "build_agent_stock_pool.py failed" "${TARGET_DATE}" "${REPORT_DOCX}"
+  exit 1
 fi
 
 if [[ "${SKIP_TELEGRAM:-0}" == "1" ]]; then
