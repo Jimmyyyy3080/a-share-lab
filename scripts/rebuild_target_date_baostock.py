@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""用 baostock 专门重建某个目标日期的全市场行情缓存。
+"""用 baostock 重建或增量修复某个目标日期的全市场行情缓存。
 
 本脚本用于修复日常增量更新卡住或 partial-date 覆盖不足的问题：
-- 只删除 outputs/full_market_recent_price_cache.csv 中指定 target-date 的行；
+- 支持只补目标日期缺失股票，抓取完成前不改动主缓存；
 - 不删除其他历史日期，不清空整个缓存；
 - 使用 baostock 未复权价格逐只股票重拉目标日期；
 - 实时写入独立 progress，支持 --resume；
@@ -16,8 +16,11 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import csv
+import fcntl
 import json
+import signal
 import shutil
 import subprocess
 import sys
@@ -36,8 +39,11 @@ ARCHIVE_DIR = OUTPUT_DIR / "archive"
 PRICE_CACHE_CSV = OUTPUT_DIR / "full_market_recent_price_cache.csv"
 REPORT_MD = OUTPUT_DIR / "rebuild_target_date_report.md"
 STATUS_JSON = OUTPUT_DIR / "rebuild_target_date_status.json"
-PROGRESS_CSV = OUTPUT_DIR / "rebuild_target_date_progress.csv"
-STAGING_CSV = OUTPUT_DIR / "rebuild_target_date_rows.csv"
+LEGACY_PROGRESS_CSV = OUTPUT_DIR / "rebuild_target_date_progress.csv"
+LEGACY_STAGING_CSV = OUTPUT_DIR / "rebuild_target_date_rows.csv"
+PROGRESS_CSV = LEGACY_PROGRESS_CSV
+STAGING_CSV = LEGACY_STAGING_CSV
+MARKET_CACHE_LOCK = PROJECT_ROOT / "qq_bot" / "data" / "runtime" / "market_sync.lock"
 
 BAOSTOCK_FIELDS = "date,code,open,high,low,close,volume,amount"
 BAOSTOCK_ADJUSTFLAG_UNADJUSTED = "3"
@@ -79,17 +85,66 @@ def now_text() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """解析命令行参数。"""
 
     parser = argparse.ArgumentParser(description="专门用 baostock 重建某个目标日期的全市场行情缓存")
     parser.add_argument("--target-date", required=True, help="目标日期，格式 YYYY-MM-DD")
     parser.add_argument("--resume", action="store_true", help="从本脚本独立 progress/staging 继续")
+    parser.add_argument("--missing-only", action="store_true", help="仅抓取目标日期尚未覆盖的股票，完成后原子合并")
     parser.add_argument("--limit", type=int, default=0, help="调试用：最多处理 N 只股票，0 表示不限制")
     parser.add_argument("--sleep", type=float, default=0.03, help="单只股票之间暂停秒数，默认 0.03")
     parser.add_argument("--relogin-every", type=int, default=800, help="每处理 N 只后主动重新登录 baostock，默认 800；0 表示不主动重登")
     parser.add_argument("--login-retries", type=int, default=3, help="遇到用户未登录时重登重试次数，默认 3")
-    return parser.parse_args()
+    parser.add_argument("--request-timeout", type=int, default=45, help="单只股票 baostock 请求超时秒数，默认 45")
+    return parser.parse_args(argv)
+
+
+def _migrate_legacy_state(source: Path, destination: Path, *, target_date: str, date_column: str) -> None:
+    if destination.exists() or not source.exists() or not source.stat().st_size:
+        return
+    try:
+        frame = pd.read_csv(source, dtype=str).fillna("")
+    except (OSError, ValueError, pd.errors.ParserError):
+        return
+    if date_column not in frame.columns:
+        return
+    selected = frame.loc[frame[date_column].astype(str) == target_date].copy()
+    if selected.empty:
+        return
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    selected.to_csv(destination, index=False, encoding="utf-8-sig")
+
+
+def configure_target_state(
+    target_date: str,
+    *,
+    output_dir: Path = OUTPUT_DIR,
+    migrate_legacy: bool = True,
+) -> dict[str, Path]:
+    """Use target-specific progress and staging files to prevent cross-date corruption."""
+
+    global PROGRESS_CSV, STAGING_CSV
+    tag = target_date.replace("-", "")
+    PROGRESS_CSV = output_dir / f"rebuild_target_date_{tag}_progress.csv"
+    STAGING_CSV = output_dir / f"rebuild_target_date_{tag}_rows.csv"
+    if migrate_legacy:
+        _migrate_legacy_state(LEGACY_PROGRESS_CSV, PROGRESS_CSV, target_date=target_date, date_column="target_date")
+        _migrate_legacy_state(LEGACY_STAGING_CSV, STAGING_CSV, target_date=target_date, date_column="date")
+    return {"progress": PROGRESS_CSV, "staging": STAGING_CSV}
+
+
+@contextmanager
+def cache_merge_lock():
+    """Serialize final cache read/merge/write with the realtime EOD synchronizer."""
+
+    MARKET_CACHE_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with MARKET_CACHE_LOCK.open("a+") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def normalize_code(value: Any) -> str:
@@ -210,25 +265,35 @@ def atomic_write_cache(df: pd.DataFrame) -> None:
     tmp.replace(PRICE_CACHE_CSV)
 
 
-def prepare_target_date_rebuild(cache: pd.DataFrame, target_date: str, resume: bool) -> tuple[pd.DataFrame, str, int]:
-    """开始重建前删除目标日期行；resume 时不重置 progress/staging。"""
+def prepare_target_date_rebuild(
+    cache: pd.DataFrame,
+    target_date: str,
+    resume: bool,
+    *,
+    preserve_existing_target: bool = False,
+) -> tuple[pd.DataFrame, str, int]:
+    """Prepare isolated staging and keep the main cache readable until final merge."""
 
     has_state = PROGRESS_CSV.exists() and STAGING_CSV.exists()
     target_count_before = int((cache["date"].astype(str) == target_date).sum())
     backup_path = ""
     if (not resume) or (resume and not has_state):
         backup_path = backup_cache(f"before_rebuild_{target_date}")
-        clean_cache = cache[cache["date"].astype(str) != target_date].copy()
-        atomic_write_cache(clean_cache)
+        clean_cache = (
+            cache.copy()
+            if preserve_existing_target
+            else cache[cache["date"].astype(str) != target_date].copy()
+        )
         write_progress({})
         if STAGING_CSV.exists():
             STAGING_CSV.unlink()
         return clean_cache, backup_path, target_count_before
 
-    clean_cache = cache[cache["date"].astype(str) != target_date].copy()
-    if target_count_before:
-        backup_path = backup_cache(f"resume_remove_target_{target_date}")
-        atomic_write_cache(clean_cache)
+    clean_cache = (
+        cache.copy()
+        if preserve_existing_target
+        else cache[cache["date"].astype(str) != target_date].copy()
+    )
     return clean_cache, backup_path, target_count_before
 
 
@@ -239,6 +304,25 @@ def load_stock_pool(cache: pd.DataFrame) -> list[str]:
     if not codes:
         raise RuntimeError("无法从 full_market_recent_price_cache.csv 读取股票池。")
     return codes
+
+
+def select_rebuild_codes(
+    cache: pd.DataFrame,
+    stock_codes: list[str],
+    target_date: str,
+    *,
+    missing_only: bool,
+) -> list[str]:
+    """Select the full universe or only symbols missing a target-date row."""
+
+    if not missing_only:
+        return list(stock_codes)
+    target_codes = {
+        normalize_code(code)
+        for code in cache.loc[cache["date"].astype(str) == target_date, "stock_code"]
+        if normalize_code(code)
+    }
+    return [code for code in stock_codes if code not in target_codes]
 
 
 def prev_close_map(clean_cache: pd.DataFrame, target_date: str) -> dict[str, float]:
@@ -344,6 +428,38 @@ def fetch_one_stock(bs: Any, stock_code: str, target_date: str, prev_close: floa
         return FetchResult(stock_code, "failed", [], error_message=f"{type(exc).__name__}: {exc}")
 
 
+class RequestTimeout(RuntimeError):
+    """单只 baostock 请求超时。"""
+
+
+def _timeout_handler(_signum: int, _frame: Any) -> None:
+    """signal 超时处理函数。"""
+
+    raise RequestTimeout("baostock 单只请求超时。")
+
+
+def fetch_one_stock_with_timeout(
+    *,
+    fetch_func: Any,
+    bs: Any,
+    stock_code: str,
+    target_date: str,
+    prev_close: float | None,
+    timeout: int,
+) -> FetchResult:
+    """带超时保护拉取单只股票，避免一个 baostock 请求卡死整条 cron。"""
+
+    old_handler = signal.signal(signal.SIGALRM, _timeout_handler)
+    signal.alarm(max(timeout, 1))
+    try:
+        return fetch_func(bs, stock_code, target_date, prev_close)
+    except RequestTimeout as exc:
+        return FetchResult(stock_code, "failed", [], error_message=str(exc))
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old_handler)
+
+
 def login_baostock(bs: Any) -> tuple[bool, str]:
     """登录 baostock，返回是否成功和错误消息。"""
 
@@ -377,11 +493,21 @@ def load_staging_rows(target_date: str) -> pd.DataFrame:
     return df[df["date"] == target_date][PRICE_FIELDS].copy()
 
 
-def merge_target_rows(clean_cache: pd.DataFrame, target_rows: pd.DataFrame, target_date: str) -> tuple[int, str]:
+def merge_target_rows(
+    clean_cache: pd.DataFrame,
+    target_rows: pd.DataFrame,
+    target_date: str,
+    *,
+    preserve_existing_target: bool = False,
+) -> tuple[int, str]:
     """把目标日 staging 行合并回主缓存。"""
 
     backup_path = backup_cache(f"before_merge_rebuild_{target_date}")
-    base = clean_cache[clean_cache["date"].astype(str) != target_date].copy()
+    base = (
+        clean_cache.copy()
+        if preserve_existing_target
+        else clean_cache[clean_cache["date"].astype(str) != target_date].copy()
+    )
     if target_rows.empty:
         merged = base.copy()
     else:
@@ -483,14 +609,26 @@ def main() -> int:
     args = parse_args()
     target_date = datetime.strptime(args.target_date, "%Y-%m-%d").date().isoformat()
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    configure_target_state(target_date)
     started = time.perf_counter()
 
     cache = read_price_cache()
     stock_codes = load_stock_pool(cache)
+    stock_codes = select_rebuild_codes(
+        cache,
+        stock_codes,
+        target_date,
+        missing_only=bool(args.missing_only),
+    )
     if args.limit:
         stock_codes = stock_codes[: args.limit]
 
-    clean_cache, initial_backup, target_rows_before = prepare_target_date_rebuild(cache, target_date, args.resume)
+    clean_cache, initial_backup, target_rows_before = prepare_target_date_rebuild(
+        cache,
+        target_date,
+        args.resume,
+        preserve_existing_target=bool(args.missing_only),
+    )
     prev_map = prev_close_map(clean_cache, target_date)
     progress = read_progress() if args.resume else {}
 
@@ -531,7 +669,14 @@ def main() -> int:
             old = progress.get(code, {})
             if args.resume and old.get("target_date") == target_date and old.get("status") in {"success", "empty"}:
                 continue
-            result = fetch_one_stock(bs, code, target_date, prev_map.get(code))
+            result = fetch_one_stock_with_timeout(
+                fetch_func=fetch_one_stock,
+                bs=bs,
+                stock_code=code,
+                target_date=target_date,
+                prev_close=prev_map.get(code),
+                timeout=args.request_timeout,
+            )
             if result.status == "failed" and "用户未登录" in str(result.error_message):
                 for retry_idx in range(1, max(args.login_retries, 0) + 1):
                     print(f"[{now_text()}] baostock 用户未登录，重登后重试 {code} ({retry_idx}/{args.login_retries})")
@@ -540,7 +685,14 @@ def main() -> int:
                         result = FetchResult(code, "failed", [], error_message=f"baostock relogin failed: {login_error}")
                         time.sleep(max(args.sleep, 0.2))
                         continue
-                    result = fetch_one_stock(bs, code, target_date, prev_map.get(code))
+                    result = fetch_one_stock_with_timeout(
+                        fetch_func=fetch_one_stock,
+                        bs=bs,
+                        stock_code=code,
+                        target_date=target_date,
+                        prev_close=prev_map.get(code),
+                        timeout=args.request_timeout,
+                    )
                     if not (result.status == "failed" and "用户未登录" in str(result.error_message)):
                         break
             results.append(result)
@@ -569,7 +721,14 @@ def main() -> int:
         bs.logout()
 
     target_rows = load_staging_rows(target_date)
-    merge_coverage, merge_backup = merge_target_rows(clean_cache, target_rows, target_date)
+    with cache_merge_lock():
+        latest_cache = read_price_cache()
+        merge_coverage, merge_backup = merge_target_rows(
+            latest_cache,
+            target_rows,
+            target_date,
+            preserve_existing_target=bool(args.missing_only),
+        )
 
     validate_result = run_command([sys.executable, "scripts/validate_price_cache.py"])
     freshness_result = run_command([sys.executable, "scripts/check_data_freshness.py"])
@@ -583,6 +742,7 @@ def main() -> int:
         "target_date": target_date,
         "success": True,
         "resume": bool(args.resume),
+        "missing_only": bool(args.missing_only),
         "stock_pool_count": len(stock_codes),
         "target_rows_before": target_rows_before,
         "success_count": len(success_rows),

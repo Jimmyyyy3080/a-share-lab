@@ -71,6 +71,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--days", type=int, default=120)
     parser.add_argument("--periods", nargs="*", default=PERIODS, choices=PERIODS)
     parser.add_argument("--sleep", type=float, default=0.03)
+    parser.add_argument("--import-timeout", type=int, default=1200)
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args()
 
@@ -118,11 +119,18 @@ def main() -> int:
         "--flush-every",
         "1",
     ]
-    result = subprocess.run(command, cwd=str(ROOT), text=True, check=False)
-    status["returncode"] = result.returncode
-    status["completed_after_batch"] = result.returncode == 0 and len(missing) <= len(batch)
+    try:
+        result = subprocess.run(command, cwd=str(ROOT), text=True, check=False, timeout=max(args.import_timeout, 1))
+        status["returncode"] = result.returncode
+        status["timed_out"] = False
+    except subprocess.TimeoutExpired as exc:
+        status["returncode"] = 124
+        status["timed_out"] = True
+        status["timeout_seconds"] = args.import_timeout
+        status["error"] = f"import_intraday_baostock.py timed out after {exc.timeout} seconds"
+    status["completed_after_batch"] = status["returncode"] == 0 and len(missing) <= len(batch)
     STATUS_JSON.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
-    return result.returncode
+    return int(status["returncode"])
 
 
 if __name__ == "__main__":

@@ -504,6 +504,121 @@
       </footer>
     </main>
 
+
+      <!-- === 机器人与数据状态 === -->
+      <section class="view" id="view-robot">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>机器人状态</span><strong id="robotStatus">--</strong></article>
+          <article class="metric-panel"><span>管线状态</span><strong id="pipelineStatus">--</strong></article>
+          <article class="metric-panel"><span>数据新鲜</span><strong id="dataFreshStatus">--</strong></article>
+          <article class="metric-panel"><span>数据覆盖率</span><strong id="coverageStatus">--</strong></article>
+        </div>
+        <div class="grid two-col">
+          <section class="panel">
+            <div class="panel-head"><h2>管线与同步状态</h2><span>每日管线运行结果</span></div>
+            <div id="pipelineDetail" class="pipe-detail"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>Baostock 数据源</h2><span>行情源健康探测</span></div>
+            <div id="baostockDetail" class="pipe-detail"></div>
+          </section>
+        </div>
+        <section class="panel">
+          <div class="panel-head"><h2>最近同步记录</h2><span>Telegram 日报发送记录</span></div>
+          <div class="table-wrap" id="syncResultsWrap"><table id="syncResultsTable"></table></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>数据覆盖时间线</h2><span>近 10 个交易日覆盖情况</span></div>
+          <div class="chart" id="chartCoverage"></div>
+        </section>
+      </section>
+
+      <!-- === 大盘走势 === -->
+      <section class="view" id="view-index">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>最新指数</span><strong id="indexLatestClose">--</strong></article>
+          <article class="metric-panel"><span>波动率</span><strong id="indexVolatility">--</strong></article>
+          <article class="metric-panel"><span>上涨/下跌</span><strong id="indexUpDown">--</strong></article>
+          <article class="metric-panel"><span>成分覆盖</span><strong id="indexStockCount">--</strong></article>
+        </div>
+        <div class="toolbar">
+          <select id="indexWindow">
+            <option value="30">近 30 日</option>
+            <option value="60" selected>近 60 日</option>
+            <option value="120">近 120 日</option>
+            <option value="200">全部</option>
+          </select>
+        </div>
+        <div class="grid two-col">
+          <section class="panel"><h2>大盘 K 线</h2><div class="chart" id="chartIndexKline"></div></section>
+          <section class="panel"><h2>成交量</h2><div class="chart" id="chartIndexVolume"></div></section>
+        </div>
+        <section class="panel"><h2>每日涨跌分布</h2><div class="chart" id="chartIndexDistribution"></div></section>
+      </section>
+
+      <!-- === 策略合辑 === -->
+      <section class="view" id="view-strategies">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>策略总数</span><strong id="strategyCount">--</strong></article>
+          <article class="metric-panel"><span>已解释</span><strong id="strategyExplained">--</strong></article>
+        </div>
+        <section class="panel">
+          <div class="panel-head"><h2>策略解释合辑</h2><span>基于 config/strategy_explanations.yml</span></div>
+          <div class="strategy-grid" id="strategyGrid"></div>
+        </section>
+        <section class="panel">
+          <div class="panel-head"><h2>组合回测绩效</h2><span>历史信号组合验证结果</span></div>
+          <div class="grid two-col" id="strategyBacktestGrid"></div>
+          <div class="table-wrap"><table id="strategyBacktestTable"></table></div>
+        </section>
+      </section>
+
+      <!-- === 预警与报告 === -->
+      <section class="view" id="view-alerts">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>预警总数</span><strong id="alertTotal">--</strong></article>
+          <article class="metric-panel"><span>数据异常</span><strong id="alertAnomaly">--</strong></article>
+          <article class="metric-panel"><span>自动修复</span><strong id="alertRepair">--</strong></article>
+        </div>
+        <div class="toolbar">
+          <input id="alertSearch" placeholder="搜索预警内容" />
+          <select id="alertFilter">
+            <option value="all">全部类型</option>
+            <option value="data_anomaly">数据异常</option>
+            <option value="data_repair">自动修复</option>
+          </select>
+        </div>
+        <section class="panel">
+          <div class="panel-head"><h2>预警时间线</h2><span>数据异常与修复记录</span></div>
+          <div class="alert-timeline" id="alertTimeline"></div>
+        </section>
+      </section>
+
+      <!-- === 数据审计 === -->
+      <section class="view" id="view-audit">
+        <div class="grid market-metrics">
+          <article class="metric-panel"><span>质量分</span><strong id="auditQualityScore">--</strong></article>
+          <article class="metric-panel"><span>失败任务</span><strong id="auditFailedTasks">--</strong></article>
+          <article class="metric-panel"><span>待审项目</span><strong id="auditPending">--</strong></article>
+          <article class="metric-panel"><span>K 线文件</span><strong id="auditKlineCount">--</strong></article>
+        </div>
+        <div class="grid two-col">
+          <section class="panel">
+            <div class="panel-head"><h2>失败任务</h2><span>管线故障记录</span></div>
+            <div id="auditFailedTaskList"></div>
+          </section>
+          <section class="panel">
+            <div class="panel-head"><h2>审计摘要</h2><span>数据质量检查汇总</span></div>
+            <div id="auditSummaryGrid" class="audit-summary-grid"></div>
+          </section>
+        </div>
+        <section class="panel">
+          <div class="panel-head"><h2>需人工复核的数据</h2><span>自动修复或阻断的股票</span></div>
+          <div class="table-wrap"><table id="auditReviewTable"></table></div>
+        </section>
+      </section>
+
+
     <section class="stock-modal" id="stockModal" hidden>
       <div class="stock-modal-backdrop" data-close-stock-modal></div>
       <article class="stock-modal-panel">

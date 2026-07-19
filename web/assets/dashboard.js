@@ -37,6 +37,11 @@ const NAV = [
   ["chanlun", "缠论", "∿", "分型、笔、中枢、买点候选"],
   ["quality", "数据质量", "!", "行情异常、缺失字段和每日构建检查"],
   ["agent", "AI智能体", "◉", "对话问答和证据矩阵"],
+  ["robot", "机器人与数据", "⚙", "机器人状态、数据覆盖、同步结果"],
+  ["index", "大盘走势", "⬆", "大盘指数 K 线和走势"],
+  ["strategies", "策略合辑", "≡", "策略解释合集"],
+  ["alerts", "预警时间线", "⚠", "预警、异常和修复记录"],
+  ["audit", "数据审计", "⟁", "失败任务、审计摘要和复核"],
 ];
 
 const SCREENER_COLUMNS = [
@@ -373,6 +378,11 @@ function renderCharts() {
       || (state.chanRows || DATA.chanlun?.items || [])[0];
     renderChanlunDetail(row);
   }
+  if (state.view === "robot") renderRobot();
+  if (state.view === "index") renderIndex();
+  if (state.view === "strategies") renderStrategies();
+  if (state.view === "alerts") renderAlerts();
+  if (state.view === "audit") renderAudit();
 }
 
 function renderOverviewCharts() {
@@ -1560,6 +1570,270 @@ function renderQuality() {
   ]);
 }
 
+
+// ===== New View: 机器人与数据状态 =====
+function renderRobot() {
+  const r = DATA.robot_status || {};
+  const online = r.robot_online;
+  $("#robotStatus").innerHTML = `<span class="${online ? "stat-ok" : "stat-bad"}">${online ? "● 在线" : "○ 离线"}</span>`;
+  $("#pipelineStatus").textContent = r.pipeline_status === "success" ? "正常运行" : (r.pipeline_status || "--");
+  $("#dataFreshStatus").innerHTML = r.data_fresh ? '<span class="stat-ok">✓ 新鲜</span>' : `<span class="stat-warn">✗ 已过 ${r.data_stale_days || 0} 天</span>`;
+  $("#coverageStatus").textContent = r.data_coverage_ratio ? `${fmt(r.data_coverage_ratio * 100, 2)}%` : "--";
+
+  // Pipeline detail
+  const pipeEl = $("#pipelineDetail");
+  pipeEl.innerHTML = [
+    ["管线状态", r.pipeline_status || "--"],
+    ["生成时间", r.pipeline_generated_at || "--"],
+    ["目标日期", r.pipeline_target_date || "--"],
+    ["日志文件", r.log_file || "--"],
+    r.pipeline_reason ? ["失败原因", r.pipeline_reason] : null,
+    ["Telegram 发送", r.telegram_success ? "✓ 成功" : "✗ 失败"],
+    ["Telegram 日期", r.telegram_date || "--"],
+  ].filter(Boolean).map(([label, value]) => `
+    <div class="pipe-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>
+  `).join("");
+
+  // Baostock detail
+  $("#baostockDetail").innerHTML = [
+    ["Baostock 状态", r.baostock_available ? "✓ 可用" : "✗ 不可用"],
+    ["探测时间", r.baostock_probe_date || "--"],
+    r.baostock_error ? ["错误", r.baostock_error] : null,
+    ["最新交易日", r.data_latest_trade_date || "--"],
+    ["股票覆盖数", `${r.data_stock_count || 0} / ${r.data_max_stock_coverage || 0}`],
+    ["中位交易天数", `${r.data_median_trade_days || 0} 天`],
+  ].filter(Boolean).map(([label, value]) => `
+    <div class="pipe-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>
+  `).join("");
+
+  // Sync results table
+  const sync = r.sync_results || [];
+  table("#syncResultsTable", sync, [
+    ["报告日期", (r) => r.date || "--"],
+    ["目标日期", (r) => r.target_date || "--"],
+    ["状态", (r) => r.success ? '<span class="stat-ok">✓</span>' : '<span class="stat-bad">✗</span>'],
+    ["消息发送", (r) => r.message_sent ? "✓" : "✗"],
+    ["文档发送", (r) => r.document_sent ? "✓" : "✗"],
+    ["文档路径", (r) => r.report_docx ? escapeHtml(r.report_docx.split("/").pop()) : "--"],
+  ]);
+
+  // Coverage chart
+  const cov = r.data_recent_coverage || [];
+  setChart("chartCoverage", {
+    tooltip: { trigger: "axis" },
+    grid: { left: 72, right: 20, top: 24, bottom: 36 },
+    xAxis: { type: "category", data: cov.map((d) => d.date), ...axisStyle() },
+    yAxis: { type: "value", ...axisStyle() },
+    series: [
+      { name: "覆盖数", type: "bar", data: cov.map((d) => d.stock_count), itemStyle: { color: "#1688e8", borderRadius: [4, 4, 0, 0] } },
+    ],
+  });
+}
+
+// ===== New View: 大盘走势 =====
+function renderIndex() {
+  const idx = DATA.index_kline || {};
+  const items = idx.items || [];
+  const windowSize = Number($("#indexWindow")?.value || 60);
+  const recent = items.slice(-windowSize);
+  if (!recent.length) {
+    $("#indexLatestClose").textContent = "--";
+    return;
+  }
+  const latest = recent.at(-1) || {};
+  const closes = recent.map((r) => Number(r.index_close));
+  const avgReturn = recent.map((r) => Number(r.avg_return)).filter(Number.isFinite);
+  const volatility = avgReturn.length ? Math.sqrt(avgReturn.reduce((sum, v) => sum + v*v, 0) / avgReturn.length) : 0;
+
+  $("#indexLatestClose").textContent = fmt(latest.index_close, 2);
+  $("#indexVolatility").textContent = `${fmt(volatility * 1.5, 2)}%`;
+  $("#indexUpDown").textContent = `${latest.up_count || 0}/${latest.down_count || 0}`;
+  $("#indexStockCount").textContent = `${latest.stock_count || 0} 只`;
+
+  // K-line chart
+  const dates = recent.map((r) => r.date);
+  const ma5 = recent.map((r) => r.ma5);
+  const ma10 = recent.map((r) => r.ma10);
+  const ma20 = recent.map((r) => r.ma20);
+  setChart("chartIndexKline", {
+    tooltip: { trigger: "axis", axisPointer: { type: "cross" } },
+    legend: { top: 0, textStyle: { color: baseTextColor() } },
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 22, bottom: 6 }],
+    grid: [{ left: 58, right: 24, top: 38, height: "64%" }, { left: 58, right: 24, top: "75%", height: "12%" }],
+    xAxis: [
+      { type: "category", data: dates, ...axisStyle() },
+      { type: "category", gridIndex: 1, data: dates, ...axisStyle() },
+    ],
+    yAxis: [{ scale: true, ...axisStyle() }, { gridIndex: 1, ...axisStyle() }],
+    series: [
+      {
+        name: "指数K线",
+        type: "candlestick",
+        data: recent.map((r) => [r.index_open, r.index_close, r.index_low, r.index_high]),
+        itemStyle: { color: "#ef476f", color0: "#28c76f", borderColor: "#ef476f", borderColor0: "#28c76f" },
+      },
+      { name: "MA5", type: "line", smooth: true, data: ma5, showSymbol: false, itemStyle: { color: "#8e57ff" } },
+      { name: "MA10", type: "line", smooth: true, data: ma10, showSymbol: false, itemStyle: { color: "#f2a93b" } },
+      { name: "MA20", type: "line", smooth: true, data: ma20, showSymbol: false, itemStyle: { color: "#1688e8" } },
+      { name: "成交量", type: "bar", xAxisIndex: 1, yAxisIndex: 1, data: recent.map((r) => r.volume), itemStyle: { color: "#8da2c7" } },
+    ],
+  });
+
+  // Volume chart
+  setChart("chartIndexVolume", {
+    tooltip: { trigger: "axis" },
+    grid: { left: 58, right: 24, top: 24, bottom: 34 },
+    xAxis: { type: "category", data: dates, ...axisStyle() },
+    yAxis: { type: "value", ...axisStyle() },
+    series: [
+      { name: "成交额(亿)", type: "bar", data: recent.map((r) => fmt(r.amount / 1e8, 2)), itemStyle: { color: "#2f6dcc" } },
+    ],
+  });
+
+  // Distribution chart
+  const dist = DATA.market?.distribution || [];
+  setChart("chartIndexDistribution", {
+    tooltip: { trigger: "axis" },
+    grid: { left: 50, right: 20, top: 30, bottom: 42 },
+    xAxis: { type: "category", data: dist.map((d) => d.bucket), ...axisStyle() },
+    yAxis: { type: "value", ...axisStyle() },
+    series: [{
+      type: "bar",
+      data: dist.map((d) => d.count),
+      itemStyle: { color: (p) => (p.dataIndex < 4 ? "#28c76f" : "#ef476f") },
+    }],
+  });
+}
+
+// ===== New View: 策略合辑 =====
+function renderStrategies() {
+  const s = DATA.strategies || {};
+  const items = s.items || [];
+  $("#strategyCount").textContent = s.count || 0;
+  $("#strategyExplained").textContent = `${items.length} 个`;
+  $("#strategyGrid").innerHTML = items.length ? items.map((strat) => `
+    <article class="strategy-card">
+      <header>
+        <strong>${escapeHtml(strat.chinese_name || strat.strategy_name)}</strong>
+        <code>${escapeHtml(strat.key)}</code>
+      </header>
+      <p class="strategy-meaning">${escapeHtml(strat.meaning)}</p>
+      <div class="strategy-detail" hidden>
+        <p><strong>信号解释：</strong>${escapeHtml(strat.signal_interpretation)}</p>
+        <p><strong>适用环境：</strong>${escapeHtml(strat.suitable_market_environment)}</p>
+        <p><strong>误判风险：</strong>${escapeHtml(strat.false_signal_risk)}</p>
+        <p><strong>风险提醒：</strong>${escapeHtml(strat.risk_note)}</p>
+        ${(strat.measured_indicators || []).length ? `
+          <p><strong>监测指标：</strong>
+          <ul>${strat.measured_indicators.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul></p>
+        ` : ""}
+      </div>
+      <button class="ghost-btn strategy-toggle" type="button">展开详情</button>
+    </article>
+  `).join("") : "<p>暂无策略解释。</p>";
+  $$(".strategy-toggle").forEach((btn) => btn.addEventListener("click", () => {
+    const detail = btn.closest(".strategy-card").querySelector(".strategy-detail");
+    detail.hidden = !detail.hidden;
+    btn.textContent = detail.hidden ? "展开详情" : "收起详情";
+  }));
+
+  // Render portfolio backtest
+  const pb = s.portfolio_backtest?.local_portfolio || {};
+  const bm = s.backtest_metrics || [];
+  const grid = $("#strategyBacktestGrid");
+  if (grid) {
+    const backtestItems = [
+      ["本地组合累计收益", pb.total_return !== undefined ? pct(pb.total_return) : "--"],
+      ["本地组合最大回撤", pb.max_drawdown !== undefined ? pct(pb.max_drawdown) : "--"],
+      ["日均收益", pb.avg_daily_return !== undefined ? pct(pb.avg_daily_return) : "--"],
+      ["回测天数", pb.total_days || "--"],
+      ["最新净值", pb.latest_nav !== undefined ? fmt(pb.latest_nav, 4) : "--"],
+      ["最新调仓日", pb.latest_date || "--"],
+    ].filter(([, v]) => v !== "--");
+    grid.innerHTML = backtestItems.map(([label, value]) => `
+      <section class="metric-panel"><span>${escapeHtml(label)}</span><strong class="${numClass(parseFloat(value))}">${escapeHtml(value)}</strong></section>
+    `).join("");
+  }
+
+  // Portfolio backtest metrics table
+  table("#strategyBacktestTable", bm, [
+    ["策略/择时", (r) => `${escapeHtml(r.strategy)} / ${escapeHtml(r.timing_policy)}`],
+    ["累计收益", (r) => colorPct(r.cumulative_return)],
+    ["最大回撤", (r) => colorPct(r.max_drawdown)],
+    ["回测点数", (r) => r.points || "--"],
+  ]);
+}
+
+// ===== New View: 预警时间线 =====
+function renderAlerts() {
+  const a = DATA.alerts || {};
+  const items = a.items || [];
+  $("#alertTotal").textContent = items.length;
+  $("#alertAnomaly").textContent = a.data_anomalies || 0;
+  $("#alertRepair").textContent = a.data_repairs || 0;
+
+  const query = ($("#alertSearch")?.value || "").trim().toLowerCase();
+  const filter = ($("#alertFilter")?.value || "all");
+  let filtered = [...items];
+  if (filter !== "all") filtered = filtered.filter((item) => item.type === filter);
+  if (query) filtered = filtered.filter((item) =>
+    [item.target, item.reason, item.source].some((v) => String(v || "").toLowerCase().includes(query))
+  );
+
+  $("#alertTimeline").innerHTML = filtered.length ? filtered.map((item) => `
+    <div class="timeline-item ${escapeHtml(item.severity || "info")}">
+      <span class="alert-type-badge ${escapeHtml(item.type)}">${escapeHtml(item.type.replace("_", " "))}</span>
+      <strong>${escapeHtml(item.target || "")}</strong>
+      <p>${escapeHtml(item.reason || "")}</p>
+      <small>${escapeHtml(item.source || "")} · ${escapeHtml(item.date || "")}</small>
+    </div>
+  `).join("") : "<p>暂无预警记录。</p>";
+}
+
+// ===== New View: 数据审计 =====
+function renderAudit() {
+  const a = DATA.audit || {};
+  const q = DATA.data_quality || {};
+  const issues = a.issues_to_review || [];
+  const failed = a.failed_tasks || [];
+  const summary = q.summary || {};
+
+  $("#auditQualityScore").textContent = a.data_quality_score !== undefined ? `${fmt(a.data_quality_score, 1)}` : "--";
+  $("#auditFailedTasks").textContent = failed.length;
+  $("#auditPending").textContent = `${a.unrepaired_rows || 0} 未修复 / ${a.repaired_rows || 0} 已修复`;
+  $("#auditKlineCount").textContent = a.kline_file_count || 0;
+
+  // Failed tasks
+  $("#auditFailedTaskList").innerHTML = failed.length ? failed.map((task) => `
+    <article class="audit-task-card ${task.status === "failed" ? "bad" : ""}">
+      <strong>${escapeHtml(task.task)}</strong>
+      <span class="${task.status === "failed" ? "stat-bad" : "stat-ok"}">${escapeHtml(task.status)}</span>
+      <p>${escapeHtml(task.reason || "")}</p>
+      <small>${escapeHtml(task.time || "")} · ${escapeHtml(task.target_date || "")}</small>
+    </article>
+  `).join("") : "<p>无失败任务。</p>";
+
+  // Audit summary grid
+  $("#auditSummaryGrid").innerHTML = [
+    ["数据质量分", `${fmt(a.data_quality_score, 1)} / 100`],
+    ["异常行数", `${a.abnormal_rows || 0}`],
+    ["自动修复", `${a.repaired_rows || 0}`],
+    ["未修复阻断", `${a.unrepaired_rows || 0}`],
+    ["风险标记", `${a.risk_rows || 0}`],
+    ["K线文件", `${a.kline_file_count || 0}`],
+  ].map(([label, value]) => `<div><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
+
+  // Review table
+  table("#auditReviewTable", issues, [
+    ["代码", (r) => r.stock_code],
+    ["名称", (r) => r.stock_name],
+    ["行业", (r) => r.industry],
+    ["问题", (r) => r.issue],
+    ["风险", (r) => r.risk_flags || "--"],
+  ]);
+}
+
+
 function initAgent() {
   $("#agentQuickQuestions").innerHTML = (DATA.agent_context?.quick_questions || []).map((q) => `
     <button type="button" data-question="${escapeHtml(q)}">${escapeHtml(q)}</button>
@@ -1738,6 +2012,12 @@ function initExports() {
 }
 
 function initEvents() {
+  // New view events
+  $("#indexWindow")?.addEventListener("change", renderIndex);
+  $("#alertSearch")?.addEventListener("input", renderAlerts);
+  $("#alertFilter")?.addEventListener("change", renderAlerts);
+
+
   $("#renderMarketWindow").addEventListener("click", renderMarket);
   $("#overviewSearch").addEventListener("input", renderOverviewSearch);
   $("#overviewSearchClear").addEventListener("click", () => {
@@ -1805,6 +2085,11 @@ function boot() {
   renderLlm();
   renderChanlun();
   renderQuality();
+  renderRobot();
+  renderIndex();
+  renderStrategies();
+  renderAlerts();
+  renderAudit();
   initAgent();
   initExports();
   initEvents();

@@ -8,15 +8,22 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 from pathlib import Path
+import sys
 from typing import Any
 
 import pandas as pd
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from qq_bot.adjusted_prices import PriceBasisRouter, PriceBasisSelection, create_price_basis_router, expected_raw_latest_date
+from qq_bot.config import DATA_FRESHNESS_PATH
 from validate_price_cache import validate_cache
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FULL_MARKET_CACHE = PROJECT_ROOT / "outputs" / "full_market_recent_price_cache.csv"
 STOCK_BASIC_CACHE = PROJECT_ROOT / "data" / "stock_basic_cache.csv"
 SEQUOIA_ENRICHED_CSV = PROJECT_ROOT / "outputs" / "sequoia_result_enriched.csv"
@@ -34,11 +41,35 @@ BACKUP_LIMIT = 20
 EXCLUDED_LIMIT = 10
 
 
-def ensure_price_cache_valid(path: Path) -> None:
+def ensure_price_cache_valid(path: Path, frame: pd.DataFrame | None = None) -> None:
     """扫描缓存前先校验价格口径；失败时停止生成观察池。"""
+    if frame is not None:
+        if frame.duplicated(["stock_code", "date"]).any():
+            raise RuntimeError("行情缓存价格校验失败：存在重复键。")
+        invalid = (
+            (frame["close"] <= 0)
+            | (frame["low"] > frame["high"])
+            | (frame["open"] < frame["low"])
+            | (frame["open"] > frame["high"])
+            | (frame["close"] < frame["low"])
+            | (frame["close"] > frame["high"])
+        )
+        if bool(invalid.fillna(True).any()):
+            raise RuntimeError("行情缓存价格校验失败：价格结构异常。")
+        return
     payload = validate_cache(path, write_outputs=True)
     if not payload.get("is_valid"):
         raise RuntimeError("行情缓存价格校验失败，请先修复价格口径。")
+
+
+def select_calculation_price_basis(
+    *,
+    router: PriceBasisRouter | None = None,
+    expected_latest_date: str = "",
+) -> PriceBasisSelection:
+    selected_router = router or create_price_basis_router()
+    expected = expected_latest_date or expected_raw_latest_date(DATA_FRESHNESS_PATH)
+    return selected_router.for_calculation(expected_latest_date=expected)
 
 
 def read_stock_basic() -> dict[str, dict[str, str]]:
@@ -76,19 +107,31 @@ def read_chan_summary() -> dict[str, str]:
     return result
 
 
-def load_cache(path: Path) -> pd.DataFrame:
+def load_cache(path: Path, *, max_trade_dates: int = 260, chunksize: int = 250_000) -> pd.DataFrame:
     """读取全市场行情缓存。"""
     if not path.exists():
         raise FileNotFoundError(f"未找到全市场行情缓存：{path}")
-    df = pd.read_csv(path, dtype={"stock_code": str}).fillna("")
     required = {"stock_code", "date", "open", "high", "low", "close", "volume", "amount"}
-    missing = required - set(df.columns)
+    header = pd.read_csv(path, nrows=0)
+    missing = required - set(header.columns)
     if missing:
         raise RuntimeError(f"全市场行情缓存缺少字段：{sorted(missing)}")
+    dates: set[str] = set()
+    for chunk in pd.read_csv(path, usecols=["date"], chunksize=max(1, int(chunksize))):
+        dates.update(chunk["date"].dropna().astype(str).str[:10].tolist())
+    selected_dates = set(sorted(dates)[-max(1, int(max_trade_dates)) :])
+    usecols = ["stock_code", "date", "open", "high", "low", "close", "volume", "amount"]
+    frames: list[pd.DataFrame] = []
+    for chunk in pd.read_csv(path, usecols=usecols, dtype={"stock_code": str}, chunksize=max(1, int(chunksize))):
+        work = chunk[chunk["date"].astype(str).str[:10].isin(selected_dates)].copy()
+        if not work.empty:
+            frames.append(work)
+    df = pd.concat(frames, ignore_index=True).fillna("") if frames else pd.DataFrame(columns=usecols)
     df["stock_code"] = df["stock_code"].astype(str).str.zfill(6)
     for col in ["open", "high", "low", "close", "volume", "amount"]:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = df.dropna(subset=["close"]).sort_values(["stock_code", "date"]).reset_index(drop=True)
+    df.attrs["loaded_trade_date_count"] = len(selected_dates)
     return df
 
 
@@ -102,8 +145,11 @@ def rsi(close: pd.Series, period: int = 14) -> pd.Series:
     delta = close.diff()
     gain = delta.clip(lower=0).rolling(period).mean()
     loss = (-delta.clip(upper=0)).rolling(period).mean()
-    rs = gain / loss.replace(0, pd.NA)
-    return 100 - 100 / (1 + rs)
+    rs = gain / loss.mask(loss == 0)
+    result = 100 - 100 / (1 + rs)
+    result = result.mask((loss == 0) & (gain > 0), 100.0)
+    result = result.mask((loss == 0) & (gain == 0), 50.0)
+    return result
 
 
 def pct_change(close: pd.Series, period: int) -> float | None:
@@ -595,8 +641,22 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     """主入口。"""
     args = parse_args()
-    ensure_price_cache_valid(Path(args.input))
-    df = load_cache(Path(args.input))
+    max_trade_dates = int(os.environ.get("PROFESSIONAL_SIGNAL_MAX_TRADE_DATES", "260") or "260")
+    if Path(args.input).resolve() == FULL_MARKET_CACHE.resolve():
+        price_selection = select_calculation_price_basis()
+    else:
+        price_selection = PriceBasisSelection(
+            path=Path(args.input),
+            basis="custom",
+            status="degraded",
+            source="manual_input",
+            reason="Explicit diagnostic input path.",
+        )
+    df = load_cache(price_selection.path, max_trade_dates=max_trade_dates)
+    df.attrs["price_basis"] = price_selection.basis
+    df.attrs["adjust_status"] = price_selection.status
+    df.attrs["adjustment_source"] = price_selection.source
+    ensure_price_cache_valid(price_selection.path, df)
     basic = read_stock_basic()
     sequoia_codes = read_sequoia_codes()
     chan_summary = read_chan_summary()

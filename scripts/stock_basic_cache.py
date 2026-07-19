@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import argparse
+import os
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SEQUOIA_DB = PROJECT_ROOT / "Sequoia-X" / "data" / "sequoia_v2.db"
 CACHE_PATH = PROJECT_ROOT / "data" / "stock_basic_cache.csv"
+SECURITY_MASTER_PATH = PROJECT_ROOT / "data" / "security_master.csv"
 CACHE_FIELDS = [
     "stock_code",
     "stock_name",
@@ -49,7 +51,29 @@ def infer_sector(stock_code: str) -> str:
 
 
 def read_local_symbols() -> list[str]:
-    """从 Sequoia-X SQLite 读取已有股票列表。"""
+    """Read the current security universe before falling back to legacy SQLite."""
+
+    if SECURITY_MASTER_PATH.exists():
+        try:
+            with SECURITY_MASTER_PATH.open("r", encoding="utf-8-sig", newline="") as file:
+                rows = csv.DictReader(file)
+                codes = {
+                    str(row.get("code") or "").strip().zfill(6)
+                    for row in rows
+                    if str(row.get("code") or "").strip().isdigit()
+                    and str(row.get("listing_status") or "listed") != "delisted"
+                }
+            if codes:
+                return sorted(codes)
+        except (OSError, csv.Error):
+            pass
+    if CACHE_PATH.exists():
+        try:
+            codes = sorted(read_cache())
+            if codes:
+                return codes
+        except (OSError, csv.Error):
+            pass
     if not SEQUOIA_DB.exists():
         return []
     try:
@@ -78,13 +102,15 @@ def read_cache() -> dict[str, dict[str, str]]:
 def write_cache(records: dict[str, dict[str, str]]) -> None:
     """写入本地股票基础信息缓存。"""
     CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with CACHE_PATH.open("w", encoding="utf-8-sig", newline="") as file:
+    temporary = CACHE_PATH.with_suffix(CACHE_PATH.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8-sig", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=CACHE_FIELDS)
         writer.writeheader()
         for code in sorted(records):
             row = {field: records[code].get(field, "") for field in CACHE_FIELDS}
             row["stock_code"] = code
             writer.writerow(row)
+    os.replace(temporary, CACHE_PATH)
 
 
 def _baostock_code(stock_code: str) -> str:

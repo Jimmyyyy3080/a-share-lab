@@ -1,0 +1,11 @@
+[Unit]
+Description=Run a-share-lab daily research loop after EOD gap recheck
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 16:20:00 Asia/Shanghai
+Persistent=true
+RandomizedDelaySec=20
+Unit=a-share-lab-daily-research-loop.service
+
+[Install]
+WantedBy=timers.target

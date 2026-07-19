@@ -5,6 +5,12 @@ from __future__ import annotations
 from qq_bot.config import DISCLAIMER
 
 
+PAID_SERVICE_DISCLAIMER = (
+    "订阅服务仅提供研究内容与数据整理，不提供个性化投资顾问服务，"
+    "不承诺任何收益，所有结论需自行判断并人工复核。"
+)
+
+
 BANNED_WORDS = {
     "推荐",
     "买入",
@@ -24,6 +30,8 @@ BANNED_WORDS = {
     "割肉",
     "带单",
     "指导操作",
+    "买点",
+    "卖点",
     "包赚",
     "稳赚",
     "保证收益",
@@ -52,6 +60,8 @@ REPLACEMENTS = {
     "割肉": "止损信号",
     "带单": "观察带动",
     "指导操作": "研究观察",
+    "买点": "观察点",
+    "卖点": "风险观察点",
     "包赚": "收益不确定",
     "稳赚": "收益不确定",
     "保证收益": "收益不确定",
@@ -80,6 +90,18 @@ def append_disclaimer(text: str) -> str:
     return f"{text}\n{DISCLAIMER}"
 
 
+def append_paid_service_disclaimer(text: str) -> str:
+    """Append commercial packaging disclaimer once."""
+    if PAID_SERVICE_DISCLAIMER in text:
+        return text
+    return f"{text}\n{PAID_SERVICE_DISCLAIMER}"
+
+
 def finalize_output(text: str) -> str:
     """Sanitize a message and append the mandatory disclaimer."""
     return append_disclaimer(sanitize_output(text))
+
+
+def finalize_paid_output(text: str) -> str:
+    """Sanitize paid-tier output and append both commercial and risk disclaimers."""
+    return append_disclaimer(append_paid_service_disclaimer(sanitize_output(text)))

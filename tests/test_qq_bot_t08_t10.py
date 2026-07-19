@@ -57,8 +57,11 @@ class QQBotPushSchedulerTest(unittest.TestCase):
             job_ids = sorted(job.id for job in scheduler.scheduler.get_jobs())
             self.assertEqual(
                 job_ids,
-                ["close_alert_push", "daily_report_push", "midday_push", "premarket_push", "signal_push"],
+                ["close_review_push", "daily_report_push", "midday_push", "premarket_push"],
             )
+            close_job = scheduler.scheduler.get_job("close_review_push")
+            self.assertIn("hour='17'", str(close_job.trigger))
+            self.assertIn("minute='30'", str(close_job.trigger))
             message = scheduler._push_midday()
             self.assertIn("复盘", message)
             self.assertIn(DISCLAIMER, message)

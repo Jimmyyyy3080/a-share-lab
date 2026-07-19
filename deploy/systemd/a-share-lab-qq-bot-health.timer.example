@@ -1,0 +1,10 @@
+[Unit]
+Description=Run a-share-lab QQ bot health check daily
+Documentation=qq_bot_health_check.py
+
+[Timer]
+OnCalendar=*-*-* 08:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

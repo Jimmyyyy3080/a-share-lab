@@ -4,7 +4,7 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 OUTPUT_DIR="${ROOT_DIR}/outputs"
 LOG_DIR="${ROOT_DIR}/logs"
 STATUS_JSON="${OUTPUT_DIR}/after_close_auto_status.json"
@@ -257,7 +257,7 @@ send_telegram_notification() {
   fi
 
   local message_file="${OUTPUT_DIR}/after_close_auto_telegram_message.txt"
-  "${PYTHON_BIN}" - "$message_file" "$TARGET_DATE" "$report_docx" "$LOG_FILE" <<'PY'
+  "${PYTHON_BIN}" - "$message_file" "$TARGET_DATE" "$report_docx" "$LOG_FILE" "$ROOT_DIR" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -266,7 +266,7 @@ message_path = Path(sys.argv[1])
 target_date = sys.argv[2]
 report_docx = sys.argv[3]
 log_file = sys.argv[4]
-root = Path("/Users/chenliangyuan/Desktop/ai-butler/a-share-lab")
+root = Path(sys.argv[5])
 
 coverage = 0
 try:

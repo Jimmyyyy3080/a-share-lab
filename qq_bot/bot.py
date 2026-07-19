@@ -8,7 +8,18 @@ import signal
 from dataclasses import dataclass, field
 from typing import Any
 
-import websockets
+try:
+    import websockets
+    _WEBSOCKETS_AVAILABLE = True
+except ModuleNotFoundError:  # pragma: no cover - depends on optional runtime package
+    _WEBSOCKETS_AVAILABLE = False
+
+    class _MissingWebsockets:
+        @staticmethod
+        def connect(*_: object, **__: object) -> object:
+            raise RuntimeError("websockets is not installed")
+
+    websockets = _MissingWebsockets()
 
 from qq_bot.config import NAPCAT_WS_URL
 from qq_bot.market_watcher import MarketWatcher
@@ -49,6 +60,8 @@ async def listen_ws(target_groups: list[int], *, debug: bool = True) -> None:
         print("[Bot] debug mode: skip NapCat WebSocket connection")
         while True:
             await asyncio.sleep(3600)
+    if not _WEBSOCKETS_AVAILABLE:
+        raise RuntimeError("websockets is required when debug=False")
     async with websockets.connect(NAPCAT_WS_URL) as websocket:
         async for raw in websocket:
             try:
@@ -59,7 +72,7 @@ async def listen_ws(target_groups: list[int], *, debug: bool = True) -> None:
                 handle_message(data, send=True, debug=debug)
 
 
-def main(target_groups: list[int] | None = None, *, debug: bool = True, run_forever: bool = True) -> BotRuntime:
+def main(target_groups: list[int] | None = None, *, debug: bool = False, run_forever: bool = True) -> BotRuntime:
     """Start the bot runtime.
 
     Tests and local dry-runs pass run_forever=False.

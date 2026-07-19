@@ -300,7 +300,7 @@ def write_reports(df: pd.DataFrame, validation_df: pd.DataFrame, payload: dict[s
             "## 修复命令",
             "",
             "```bash",
-            "cd /Users/chenliangyuan/Desktop/ai-butler/a-share-lab",
+            "cd /path/to/a-share-lab",
             "source .venv/bin/activate",
             ".venv/bin/python scripts/update_full_market_baostock.py --resume --refresh-cache",
             ".venv/bin/python scripts/validate_price_cache.py",

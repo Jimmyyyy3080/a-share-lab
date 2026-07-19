@@ -1,0 +1,11 @@
+{
+  "groups": {
+    "100000001": "internal",
+    "100000002": "basic",
+    "100000003": "advanced"
+  },
+  "users": {
+    "200000001": "free_trial",
+    "200000002": "advanced"
+  }
+}

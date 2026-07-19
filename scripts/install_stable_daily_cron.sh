@@ -4,8 +4,8 @@
 
 set -euo pipefail
 
-ROOT_DIR="/Users/chenliangyuan/Desktop/ai-butler/a-share-lab"
-PIPELINE="${ROOT_DIR}/scripts/daily_stable_baostock_pipeline.sh"
+ROOT_DIR="${A_SHARE_LAB_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+PIPELINE="${ROOT_DIR}/scripts/run_stable_daily_safe.sh"
 START_MARK="A_SHARE_STABLE_DAILY_BAOSTOCK_START"
 END_MARK="A_SHARE_STABLE_DAILY_BAOSTOCK_END"
 TMP_CURRENT="$(mktemp)"

@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
+import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,11 @@ import requests
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from qq_bot.entity_mapping_quality import validate_entity_mapping
+
 OUTPUTS = ROOT / "outputs"
 DATA = ROOT / "data"
 
@@ -35,6 +42,7 @@ MEMBERSHIP_CSV = OUTPUTS / "eastmoney_concept_membership.csv"
 BOARD_MEMBERS_CSV = OUTPUTS / "eastmoney_concept_board_members.csv"
 BOARD_SUMMARY_CSV = OUTPUTS / "eastmoney_concept_board_summary.csv"
 STATUS_JSON = OUTPUTS / "eastmoney_concept_membership_status.json"
+QUALITY_STATUS_JSON = OUTPUTS / "entity_mapping_quality_status.json"
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
 SESSION = requests.Session()
@@ -330,12 +338,50 @@ def load_existing() -> tuple[pd.DataFrame, pd.DataFrame]:
     return membership, members
 
 
-def write_outputs(membership: pd.DataFrame, members: pd.DataFrame, status: dict[str, Any]) -> None:
+def select_refresh_targets(
+    selected: pd.DataFrame,
+    existing_membership: pd.DataFrame,
+    *,
+    now: datetime,
+    max_age_days: int,
+    refresh_limit: int,
+    no_resume: bool,
+) -> list[str]:
+    selected_codes = [code for code in selected["stock_code"].map(clean_code).tolist() if code]
+    if no_resume or existing_membership.empty:
+        return selected_codes[: max(0, int(refresh_limit)) or None]
+
+    existing = existing_membership.copy()
+    existing["stock_code"] = existing["stock_code"].map(clean_code)
+    existing["_fetched_at"] = pd.to_datetime(existing.get("fetched_at", ""), errors="coerce")
+    latest = existing.sort_values("_fetched_at").drop_duplicates("stock_code", keep="last")
+    by_code = latest.set_index("stock_code")["_fetched_at"].to_dict()
+    cutoff = pd.Timestamp(now - timedelta(days=max(0, int(max_age_days))))
+    missing = [code for code in selected_codes if code not in by_code]
+    stale = sorted(
+        (code for code in selected_codes if code in by_code and (pd.isna(by_code[code]) or by_code[code] < cutoff)),
+        key=lambda code: (pd.Timestamp.min if pd.isna(by_code[code]) else by_code[code], code),
+    )
+    targets = missing + stale
+    limit = max(0, int(refresh_limit))
+    return targets[:limit] if limit else targets
+
+
+def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def write_outputs(membership: pd.DataFrame, members: pd.DataFrame, status: dict[str, Any]) -> dict[str, Any]:
     OUTPUTS.mkdir(parents=True, exist_ok=True)
     membership = membership.drop_duplicates("stock_code", keep="last").sort_values("stock_code")
     members = members.drop_duplicates(["stock_code", "board_code"], keep="last").sort_values(["board_name", "stock_code"])
-    membership.to_csv(MEMBERSHIP_CSV, index=False, encoding="utf-8-sig")
-    members.to_csv(BOARD_MEMBERS_CSV, index=False, encoding="utf-8-sig")
+    membership_temp = MEMBERSHIP_CSV.with_suffix(MEMBERSHIP_CSV.suffix + ".candidate")
+    members_temp = BOARD_MEMBERS_CSV.with_suffix(BOARD_MEMBERS_CSV.suffix + ".candidate")
+    summary_temp = BOARD_SUMMARY_CSV.with_suffix(BOARD_SUMMARY_CSV.suffix + ".candidate")
+    membership.to_csv(membership_temp, index=False, encoding="utf-8-sig")
+    members.to_csv(members_temp, index=False, encoding="utf-8-sig")
     if not members.empty:
         summary = (
             members.groupby(["board_code", "board_name", "board_type"])
@@ -343,8 +389,28 @@ def write_outputs(membership: pd.DataFrame, members: pd.DataFrame, status: dict[
             .reset_index()
             .sort_values(["stock_count", "board_name"], ascending=[False, True])
         )
-        summary.to_csv(BOARD_SUMMARY_CSV, index=False, encoding="utf-8-sig")
-    STATUS_JSON.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
+        summary.to_csv(summary_temp, index=False, encoding="utf-8-sig")
+    quality = validate_entity_mapping(
+        DATA / "stock_basic_cache.csv",
+        membership_temp,
+        members_temp,
+        now=datetime.now(),
+        max_age_days=3,
+    )
+    quality["published"] = quality["status"] != "failed"
+    if quality["published"]:
+        os.replace(membership_temp, MEMBERSHIP_CSV)
+        os.replace(members_temp, BOARD_MEMBERS_CSV)
+        if summary_temp.exists():
+            os.replace(summary_temp, BOARD_SUMMARY_CSV)
+    else:
+        membership_temp.unlink(missing_ok=True)
+        members_temp.unlink(missing_ok=True)
+        summary_temp.unlink(missing_ok=True)
+        status = {**status, "complete": False, "quality_reasons": quality["reasons"]}
+    _atomic_write_json(STATUS_JSON, status)
+    _atomic_write_json(QUALITY_STATUS_JSON, quality)
+    return quality
 
 
 def parse_args() -> argparse.Namespace:
@@ -356,6 +422,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-resume", action="store_true", help="Ignore existing membership cache.")
     parser.add_argument("--flush-every", type=int, default=50, help="Persist progress every N fetched stocks.")
     parser.add_argument("--normalize-only", action="store_true", help="Rebuild local aliases/types from cached board rows without network requests.")
+    parser.add_argument("--max-age-days", type=int, default=3, help="Refresh membership rows older than this many days.")
+    parser.add_argument("--refresh-limit", type=int, default=500, help="Maximum missing or stale stocks refreshed per run; 0 means unlimited.")
     return parser.parse_args()
 
 
@@ -416,8 +484,15 @@ def main() -> int:
         write_outputs(membership, members, status)
         print(f"标准化完成：股票 {status['membership_rows']} 只，关系 {status['board_member_rows']} 条，未请求网络")
         return 0
-    done = set() if args.no_resume or existing_membership.empty else set(existing_membership["stock_code"].map(clean_code))
-    targets = [code for code in selected["stock_code"].map(clean_code).tolist() if code and code not in done]
+    targets = select_refresh_targets(
+        selected,
+        existing_membership,
+        now=datetime.now(),
+        max_age_days=max(0, int(args.max_age_days)),
+        refresh_limit=max(0, int(args.refresh_limit)),
+        no_resume=bool(args.no_resume),
+    )
+    done = set(existing_membership["stock_code"].map(clean_code)) - set(targets) if not existing_membership.empty else set()
 
     rows: list[dict[str, Any]] = [] if args.no_resume else existing_membership.to_dict("records")
     member_rows: list[dict[str, Any]] = [] if args.no_resume else existing_members.to_dict("records")
@@ -434,7 +509,10 @@ def main() -> int:
             boards = fetch_concept_blocks(code, args.interval)
         except Exception as exc:  # noqa: BLE001
             errors.append({"stock_code": code, "error": f"{type(exc).__name__}: {exc}"})
-            boards = []
+            continue
+
+        rows = [row for row in rows if clean_code(row.get("stock_code")) != code]
+        member_rows = [row for row in member_rows if clean_code(row.get("stock_code")) != code]
 
         board_names = [b["board_name"] for b in boards]
         concept_names = [b["board_name"] for b in boards if b["board_type"] == "concept"]

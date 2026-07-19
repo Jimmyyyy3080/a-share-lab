@@ -1,0 +1,23 @@
+[Unit]
+Description=a-share-lab trust-gated daily research loop
+After=network-online.target a-share-lab-market-sync.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/home/ubuntu/a-share-lab
+Environment=HOME=/home/ubuntu
+EnvironmentFile=/etc/qq-official-bot.env
+ExecStart=/home/ubuntu/venv/qq_bot/bin/python -u scripts/run_daily_research_loop.py --no-env-file
+TimeoutStartSec=5400
+MemoryHigh=1200M
+MemoryMax=1500M
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+akshare>=1.18.0
+APScheduler>=3.10.0
+fastapi>=0.110.0
+httpx>=0.25,<0.26
+mootdx>=0.11
+exchange_calendars==4.13.2
+pandas>=2.2.0
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+python-docx>=1.1.0
+requests>=2.31.0
+uvicorn>=0.29.0
+websockets>=12.0
